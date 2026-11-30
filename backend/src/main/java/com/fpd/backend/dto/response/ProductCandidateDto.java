@@ -9,7 +9,7 @@ public record ProductCandidateDto(
 		@Schema(example = "8901234567890") String matchingBarcode,
 		@Schema(example = "Exact barcode match") String matchingEvidence,
 		@Schema(example = "1.0",
-				description = "Product identification score only; it is not an authenticity probability")
+				description = "Heuristic product-candidate ranking score; not calibrated confidence or an authenticity probability")
 		double matchConfidence,
 		@Schema(example = "IDENTIFIED") String identificationStatus) {
 }

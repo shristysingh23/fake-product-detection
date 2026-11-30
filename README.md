@@ -1,5 +1,25 @@
-# Fake Product Detection
-AI-powered Android app that checks product packaging photos for signs of counterfeiting. It reads packaging text (OCR), detects logos and barcodes (YOLO), and compares images with genuine references to flag suspicious products. Built with Android, Spring Boot and FastAPI.
+# VerifyX
+Android, Spring Boot and FastAPI application for analysing product images using OCR, barcode/QR detection and visual comparison with stored references. Identification and visual similarity are evidence for finding candidate products; they do not prove authenticity.
+
+## Android backend URL
+
+The Android app reads its backend URL from the Gradle property
+`VERIFYX_BACKEND_URL`. The default, `http://10.0.2.2:8080/`, is suitable for the
+Android emulator when Spring Boot runs on the development computer.
+
+For a physical phone, connect the phone and computer to the same network and
+build with the computer's LAN address:
+
+```powershell
+cd android-app
+.\gradlew.bat :app:assembleDebug -PVERIFYX_BACKEND_URL=http://your-computer-ip:8080/
+```
+
+Replace `192.168.1.50` with the computer's current LAN IPv4 address (find it
+with `ipconfig`) and allow incoming connections to port 8080 in the computer's
+firewall. The same property can be set once in the user's
+`%USERPROFILE%\.gradle\gradle.properties` file to avoid repeating the command
+line option. The LAN address is not stored in application source.
 
 ## Backend Product Management API
 

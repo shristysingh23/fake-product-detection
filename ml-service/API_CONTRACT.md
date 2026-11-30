@@ -91,7 +91,7 @@ claim is made. CLIP similarity, barcode matches, and these preliminary outcomes
 are not proof or certificates of authenticity. Comparison scores are null when
 the relevant images could not be aligned or evidence was unavailable.
 
-The legacy `brand`, `product`, and `status` fields remain for compatibility. `status` at the ML boundary is extraction-only and should not be interpreted as authenticity. Spring Boot performs reference matching and may replace it with `IDENTIFIED`, `MULTIPLE_MATCHES`, or `NOT_IDENTIFIED`.
+The legacy `brand`, `product`, and `status` fields remain for compatibility. `status` at the ML boundary is extraction-only and should not be interpreted as authenticity. Spring Boot performs reference matching and may replace it with `IDENTIFIED`, `MULTIPLE_MATCHES`, or `NOT_IDENTIFIED`. Spring's candidate scores are heuristic ranking values built from barcode, text, and visual evidence; they are not calibrated confidence values or authenticity probabilities. A product identification, including an exact barcode match, does not establish authenticity.
 
 `visualMatches` is ranked by descending cosine similarity between normalized
 `openai/clip-vit-base-patch32` image embeddings. It contains the matched

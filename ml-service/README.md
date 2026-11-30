@@ -34,8 +34,13 @@ pytest -v
 
 - `GET /` returns `message`.
 - `GET /health` returns `status`.
-- `POST /predict` accepts `product_name`, `brand`, and `price`. It retains its legacy demo behavior.
 - `POST /analyze` accepts one `image` file as `multipart/form-data`.
+- `POST /reference-images/refresh` refreshes the reference-image embedding cache.
+
+There is no product-name/price prediction endpoint. Product analysis uses
+`POST /analyze`; its identification and similarity evidence do not establish
+authenticity. Spring's candidate scores are heuristic ranking values, not
+calibrated confidence or authenticity probabilities.
 
 ### POST /analyze
 

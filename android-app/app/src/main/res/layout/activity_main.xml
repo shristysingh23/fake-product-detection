@@ -27,7 +27,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="32dp"
-            android:text="Verify your products."
+            android:text="Identify a product."
             android:textColor="#172554"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -36,7 +36,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="Use AI to check whether your products look genuine."
+            android:text="Compare packaging text, codes and reference images. Results do not confirm authenticity."
             android:textColor="#64748B"
             android:textSize="15sp" />
 
@@ -62,7 +62,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Scan a Product"
+                android:text="Analyze a Product"
                 android:textColor="#FFFFFF"
                 android:textSize="22sp"
                 android:textStyle="bold" />
@@ -71,7 +71,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="Verify using camera or gallery"
+                android:text="Choose an image from your gallery"
                 android:textColor="#DBEAFE"
                 android:textSize="13sp" />
 

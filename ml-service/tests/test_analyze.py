@@ -225,19 +225,3 @@ def test_reference_embedding_refresh_endpoint_forces_rebuild(monkeypatch):
     assert response.status_code == 200
     assert response.json()["embeddedCount"] == 2
     assert calls == [True]
-
-
-# Check that the existing predict endpoint keeps its previous status and keys.
-def test_predict_regression_reference_product_is_unchanged():
-    response = client.post(
-        "/predict",
-        json={"product_name": "AirPods Pro", "brand": "Apple", "price": 24990},
-    )
-
-    assert response.status_code == 200
-    assert set(response.json()) == {
-        "product_name",
-        "brand",
-        "price",
-        "prediction",
-    }

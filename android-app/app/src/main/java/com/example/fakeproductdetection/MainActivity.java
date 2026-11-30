@@ -55,7 +55,7 @@ public class MainActivity extends AppCompatActivity {
                 .build();
 
         Retrofit retrofit = new Retrofit.Builder()
-                .baseUrl("http://192.168.1.101:8080/")
+                .baseUrl(BuildConfig.BACKEND_BASE_URL)
                 .client(client)
                 .build();
 
@@ -172,7 +172,7 @@ public class MainActivity extends AppCompatActivity {
             result.append("Brand: ").append(brand).append("\n");
             result.append("Product: ").append(product).append("\n\n");
 
-            result.append("Verification Status\n");
+            result.append("Product Identification\n");
             result.append(displayStatus).append("\n\n");
 
             result.append("Explanation\n");
@@ -189,6 +189,8 @@ public class MainActivity extends AppCompatActivity {
                             .append("\n\n");
                 }
             }
+
+            result.append("Product identification and visual similarity do not prove authenticity.\n\n");
 
             JSONArray extractedText = data.optJSONArray("extractedText");
 

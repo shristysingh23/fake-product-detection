@@ -8,7 +8,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record AnalyzeResponseDto(
 		@Schema(example = "MAGGI") String brand,
 		@Schema(example = "2-Minute Noodles") String product,
-		@Schema(example = "NOT_IDENTIFIED") String status,
+		@Schema(example = "NOT_IDENTIFIED",
+				description = "Product identification outcome only; it is not an authenticity assessment")
+		String status,
 		@Schema(example = "COMPLETED") String processingStatus,
 		List<TextRegionDto> extractedText,
 		List<BarcodeDto> barcodes,

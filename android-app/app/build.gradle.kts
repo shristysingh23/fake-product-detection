@@ -2,6 +2,11 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+val backendBaseUrl = providers.gradleProperty("VERIFYX_BACKEND_URL")
+    .map { url -> if (url.endsWith("/")) url else "$url/" }
+    .orElse("http://10.0.2.2:8080/")
+    .get()
+
 android {
     namespace = "com.example.fakeproductdetection"
     compileSdk {
@@ -16,6 +21,11 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
