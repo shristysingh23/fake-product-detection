@@ -1,144 +1,73 @@
-"""Small OpenCV preprocessing pipeline for later product-image analysis.
-
-Images stay as uint8 BGR arrays for OCR and YOLO. The pipeline decodes image
-bytes, resizes large images to a manageable size, trims plain uniform borders,
-and reduces noise while preserving edges. Border trimming only removes plain
-borders; it does not locate the product (YOLO will do that on Day 9). A separate
-helper can create normalized float arrays for later models when they need them.
-"""
-
-from dataclasses import dataclass
+from io import BytesIO
 
 import cv2
 import numpy as np
+from PIL import Image, ImageOps
 
 
-@dataclass(frozen=True)
-class PreprocessResult:
-    """Processed image plus the sizes and steps needed to describe the work."""
-
-    image: np.ndarray
-    original_size: tuple[int, int]
-    processed_size: tuple[int, int]
-    steps: list[str]
+MAX_DIMENSION = 2400
+MAX_FILE_SIZE = 10 * 1024 * 1024
+SUPPORTED_FORMATS = {"JPEG", "PNG", "WEBP"}
 
 
-def decode_image(data: bytes) -> np.ndarray:
-    """Decode encoded image bytes as a three-channel BGR uint8 array."""
-    if not data:
-        raise ValueError("Could not decode image.")
+def decode_upload(image_bytes: bytes) -> tuple[np.ndarray, str]:
+    if len(image_bytes) > MAX_FILE_SIZE:
+        raise ValueError("The uploaded image exceeds the 10 MB limit.")
+    if not image_bytes:
+        raise ValueError("The uploaded image is empty.")
 
-    encoded = np.frombuffer(data, np.uint8)
-    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
-    if image is None:
-        raise ValueError("Could not decode image.")
-    return image
+    try:
+        with Image.open(BytesIO(image_bytes)) as pil_image:
+            pil_format = (pil_image.format or "").upper()
+            if pil_format not in SUPPORTED_FORMATS:
+                raise ValueError("Unsupported file format. Please upload JPEG, PNG or WebP.")
+            pil_image = ImageOps.exif_transpose(pil_image)
+            pil_image.load()
+            pil_image = pil_image.convert("RGB")
+            rgb = np.asarray(pil_image)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("The uploaded file is not a valid readable image.") from exc
+
+    if rgb.size == 0:
+        raise ValueError("The uploaded image is empty.")
+
+    cv_image = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    return cv_image, pil_format
 
 
-def resize_to_max_side(image: np.ndarray, max_side: int = 1024) -> np.ndarray:
-    """Shrink large images to max_side while keeping their aspect ratio."""
-    if max_side < 1:
-        raise ValueError("max_side must be at least 1.")
-
+def preprocess_image(image_bytes: bytes) -> tuple[np.ndarray, dict]:
+    image, image_format = decode_upload(image_bytes)
     height, width = image.shape[:2]
-    longest_side = max(height, width)
-    if longest_side <= max_side:
-        return image
+    original_dimensions = {"width": width, "height": height}
 
-    scale = max_side / longest_side
-    new_width = max(1, int(round(width * scale)))
-    new_height = max(1, int(round(height * scale)))
-    return cv2.resize(
-        image,
-        (new_width, new_height),
-        interpolation=cv2.INTER_AREA,
-    )
-
-
-def trim_uniform_borders(
-    image: np.ndarray,
-    tolerance: int = 12,
-    margin: int = 10,
-) -> np.ndarray:
-    """Crop plain uniform borders while keeping a safety margin around content.
-
-    This only trims plain borders; it does not locate the product. YOLO will
-    locate products on Day 9.
-    """
-    height, width = image.shape[:2]
-
-    # Use only the outer one-pixel frame to estimate the plain background color.
-    if height == 1:
-        outer_frame = image[0, :, :]
-    elif width == 1:
-        outer_frame = image[:, 0, :]
-    else:
-        outer_frame = np.concatenate(
-            (
-                image[0, :, :],
-                image[-1, :, :],
-                image[1:-1, 0, :],
-                image[1:-1, -1, :],
-            ),
-            axis=0,
+    scale = min(1.0, MAX_DIMENSION / max(width, height))
+    if scale < 1.0:
+        image = cv2.resize(
+            image,
+            (max(1, int(width * scale)), max(1, int(height * scale))),
+            interpolation=cv2.INTER_AREA,
         )
-    background = np.median(outer_frame, axis=0)
 
-    # Mark pixels whose largest channel difference exceeds the tolerance.
-    differences = np.abs(image.astype(np.int16) - background)
-    foreground_mask = np.max(differences, axis=2) > tolerance
-    foreground_y, foreground_x = np.where(foreground_mask)
-    if foreground_x.size == 0:
-        return image
-
-    # Expand the foreground bounds by the requested margin and clamp to edges.
-    left = max(0, int(foreground_x.min()) - margin)
-    right = min(width, int(foreground_x.max()) + 1 + margin)
-    top = max(0, int(foreground_y.min()) - margin)
-    bottom = min(height, int(foreground_y.max()) + 1 + margin)
-    cropped = image[top:bottom, left:right]
-
-    # Keep the original whenever a small crop could discard too much context.
-    if cropped.shape[0] * cropped.shape[1] < 0.25 * height * width:
-        return image
-    return cropped
-
-
-def reduce_noise(image: np.ndarray) -> np.ndarray:
-    """Smooth noise without changing the image's shape or data type."""
-    # Bilateral filtering smooths noise while keeping edges sharp, which matters
-    # for text and logo outlines.
-    return cv2.bilateralFilter(image, d=5, sigmaColor=50, sigmaSpace=50)
-
-
-def to_normalized_float(image: np.ndarray) -> np.ndarray:
-    """Scale an image to float32 values from 0.0 to 1.0 for later models."""
-    return image.astype(np.float32) / 255.0
-
-
-def preprocess_image(data: bytes, max_side: int = 1024) -> PreprocessResult:
-    """Decode, resize, trim plain borders, and reduce noise in that order."""
-    decoded = decode_image(data)
-    original_height, original_width = decoded.shape[:2]
-
-    resized = resize_to_max_side(decoded, max_side=max_side)
-    trimmed = trim_uniform_borders(resized)
-    trim_step = (
-        "trim_uniform_borders:cropped"
-        if trimmed.shape[:2] != resized.shape[:2]
-        else "trim_uniform_borders:skipped"
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    luminance, a_channel, b_channel = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    enhanced_luminance = clahe.apply(luminance)
+    enhanced = cv2.cvtColor(
+        cv2.merge((enhanced_luminance, a_channel, b_channel)),
+        cv2.COLOR_LAB2BGR,
     )
-    processed = reduce_noise(trimmed)
-    processed_height, processed_width = processed.shape[:2]
 
-    return PreprocessResult(
-        image=processed,
-        original_size=(original_width, original_height),
-        processed_size=(processed_width, processed_height),
-        steps=[
-            "decode_image",
-            "resize_to_max_side",
-            trim_step,
-            "reduce_noise",
-        ],
-    )
+    gray = cv2.cvtColor(enhanced, cv2.COLOR_BGR2GRAY)
+    laplacian_variance = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if laplacian_variance < 100:
+        enhanced = cv2.GaussianBlur(enhanced, (3, 3), 0)
+
+    return enhanced, {
+        "originalDimensions": original_dimensions,
+        "format": image_format,
+        "orientationCorrected": True,
+        "blurScore": round(laplacian_variance, 2),
+        "preprocessed": True,
+    }

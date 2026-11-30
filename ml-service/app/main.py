@@ -1,38 +1,38 @@
 from io import BytesIO
-import logging
-import os
-import traceback
+import asyncio
 from contextlib import asynccontextmanager
+import logging
 
+import cv2
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
-from starlette.concurrency import run_in_threadpool
 
-from app.analysis import run_ocr_on_bytes
-from app.catalog import CatalogError, get_product_catalog
-from app.product_matcher import identify_product
-from app.schemas import AnalyzeResponse, OcrLineOut
+from app.detection import detect_barcodes
+from app.schemas import AnalyzeResponse
+from app.preprocessing import preprocess_image
+from app.ocr import extract_text
+from app.clip_service import ClipImageEncoder, ClipModelLoadError
+from app.visual_matching import (
+    BackendReferenceClient,
+    ReferenceServiceError,
+    VisualMatcher,
+)
+from app.visual_analysis import VisualDetectionEngine
 
 logger = logging.getLogger(__name__)
+clip_encoder = ClipImageEncoder()
+visual_matcher = VisualMatcher(clip_encoder, BackendReferenceClient())
+visual_detection_engine = VisualDetectionEngine()
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Validate and cache catalog data once before serving requests. An empty,
-    # valid catalog is supported; missing or malformed data prevents startup.
+async def lifespan(application: FastAPI):
     try:
-        app.state.product_catalog = get_product_catalog()
-    except CatalogError as error:
-        logger.error("Product catalog startup failed (%s)", type(error).__name__)
-        raise RuntimeError("Product catalog could not be loaded or validated.") from error
-
-    # Optional: load the OCR models at start-up so the first request is not slow.
-    # Off by default so tests and quick runs start fast. Enable with OCR_PRELOAD=1.
-    if os.environ.get("OCR_PRELOAD") == "1":
-        from app.ocr import get_ocr_engine
-
-        get_ocr_engine()
+        await asyncio.to_thread(clip_encoder.load_model)
+    except ClipModelLoadError:
+        logger.exception("CLIP is unavailable; OCR and barcode extraction remain enabled.")
     yield
+
 
 app = FastAPI(title="Fake Product Detection API", lifespan=lifespan)
 
@@ -45,6 +45,15 @@ def root():
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/reference-images/refresh")
+def refresh_reference_embeddings():
+    """Force regeneration of cached CLIP embeddings from Spring reference images."""
+    try:
+        return visual_matcher.refresh(force=True)
+    except ReferenceServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 from pydantic import BaseModel
 
@@ -94,85 +103,104 @@ def predict(product: ProductRequest):
 
 @app.post("/analyze", response_model=AnalyzeResponse)
 async def analyze(image: UploadFile = File(...)):
-    """Validate an image, run OCR, and identify catalog products from its text."""
-    # Read the upload into memory only; the image is never saved to disk.
-    image_bytes = await image.read()
-    if not image_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-
-    # Inspect the actual image data. Multipart MIME metadata and filenames can
-    # be absent or inaccurate, so neither is used to determine the file format.
-    try:
-        with Image.open(BytesIO(image_bytes)) as uploaded_image:
-            uploaded_image.verify()
-            image_format = uploaded_image.format
-    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
-        if image.content_type not in {"image/jpeg", "image/png", "image/webp"}:
-            raise HTTPException(
-                status_code=400,
-                detail="Unsupported file type. Please upload a JPEG, PNG or WebP image.",
-            )
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded file is not a valid image.",
-        )
-
-    if image_format not in {"JPEG", "PNG", "WEBP"}:
+    """Extract OCR text and identifier values from a product image."""
+    # Check the declared content type before reading or inspecting the uploaded bytes.
+    accepted_types = {"image/jpeg", "image/png", "image/webp"}
+    if image.content_type not in accepted_types:
         raise HTTPException(
             status_code=400,
             detail="Unsupported file type. Please upload a JPEG, PNG or WebP image.",
         )
 
-    try:
-        ocr_result = await run_in_threadpool(run_ocr_on_bytes, image_bytes)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid image.")
-    except Exception as error:
-        # Log only the exception class and traceback frames, never the message or upload data.
-        logger.error(
-            "OCR failed (%s)\n%s",
-            type(error).__name__,
-            "".join(traceback.format_tb(error.__traceback__)),
-        )
-        raise HTTPException(status_code=503, detail="Text extraction failed. Please try again.")
+    # Read the upload into memory only; the image is never saved to disk.
+    image_bytes = await image.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    # Lifespan initializes this in normal service operation. The cached loader
-    # also supports ASGI clients that invoke the endpoint without lifespan.
-    product_catalog = getattr(app.state, "product_catalog", None)
-    if product_catalog is None:
-        try:
-            product_catalog = get_product_catalog()
-        except CatalogError as error:
-            logger.error("Product catalog unavailable (%s)", type(error).__name__)
-            raise HTTPException(
-                status_code=503, detail="Product catalog is unavailable."
-            ) from error
+    # Verify that the declared image file contains readable image data.
+    try:
+        with Image.open(BytesIO(image_bytes)) as uploaded_image:
+            uploaded_image.verify()
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is not a valid image.",
+        )
 
     try:
-        match = await run_in_threadpool(identify_product, ocr_result.lines, product_catalog)
-    except CatalogError as error:
-        logger.error("Product catalog validation failed (%s)", type(error).__name__)
-        raise HTTPException(
-            status_code=503, detail="Product catalog is unavailable."
-        ) from error
-    except Exception as error:
-        logger.error(
-            "Product matching failed (%s)\n%s",
-            type(error).__name__,
-            "".join(traceback.format_tb(error.__traceback__)),
-        )
-        raise HTTPException(
-            status_code=503, detail="Product identification failed. Please try again."
-        ) from error
+        preprocessed, preprocessing = preprocess_image(image_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
-    return AnalyzeResponse(
-        brand=match.brand or "",
-        product=match.product or "",
-        status=match.outcome.value,
-        identification_source="product_catalog",
-        extracted_text=ocr_result.full_text,
-        ocr_lines=[
-            OcrLineOut(text=line.text, confidence=line.confidence)
-            for line in ocr_result.lines
-        ],
-    )
+    processing_errors = []
+
+    try:
+        extracted_text, ocr_error = extract_text(preprocessed)
+        if ocr_error:
+            processing_errors.append(ocr_error)
+    except Exception as exc:
+        extracted_text = []
+        processing_errors.append("OCR processing failed.")
+
+    try:
+        barcodes, qr_codes, detection_error = detect_barcodes(preprocessed)
+        if detection_error:
+            processing_errors.append(detection_error)
+    except Exception:
+        barcodes = []
+        qr_codes = []
+        processing_errors.append("Barcode or QR processing failed.")
+
+    try:
+        rgb_image = cv2.cvtColor(preprocessed, cv2.COLOR_BGR2RGB)
+        visual_matches, visual_errors = visual_matcher.match(
+            Image.fromarray(rgb_image)
+        )
+        processing_errors.extend(visual_errors)
+    except Exception:
+        visual_matches = []
+        visual_errors = ["CLIP visual matching failed."]
+        processing_errors.append("CLIP visual matching failed.")
+
+    try:
+        visual_detection = visual_detection_engine.analyze(
+            preprocessed,
+            visual_matcher.cached_references(),
+            visual_matches,
+            extracted_text,
+            barcodes,
+            qr_codes,
+            preprocessing,
+            visual_errors,
+        )
+    except Exception:
+        logger.exception("Visual counterfeit analysis could not be completed.")
+        processing_errors.append("Visual counterfeit analysis could not be completed.")
+        visual_detection = visual_detection_engine.unavailable(
+            "Visual evidence comparison failed; no detection outcome is supported."
+        )
+
+    if extracted_text:
+        brand = extracted_text[0]["text"]
+        product = " ".join(region["text"] for region in extracted_text[1:3])
+    else:
+        brand = None
+        product = None
+
+    status = "NOT_IDENTIFIED"
+    processing_status = "COMPLETED" if not processing_errors else "PARTIALLY_COMPLETED"
+
+    return {
+        "processingStatus": processing_status,
+        "extractedText": extracted_text,
+        "barcodes": barcodes,
+        "qrCodes": qr_codes,
+        "processingErrors": processing_errors,
+        "preprocessing": preprocessing,
+        "brand": brand,
+        "product": product,
+        "status": status,
+        "candidates": [],
+        "visualMatches": visual_matches,
+        "visualDetection": visual_detection,
+    }

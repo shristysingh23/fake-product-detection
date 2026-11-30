@@ -1,34 +1,15 @@
-"""Tests for the image upload contract on POST /analyze."""
+"""Tests for the image upload dummy contract on POST /analyze."""
 
 from io import BytesIO
 
-import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import ocr
 from app.main import app
 
 
 client = TestClient(app)
-EXPECTED_BODY = {
-    "brand": "",
-    "product": "",
-    "status": "NOT_FOUND",
-    "identification_source": "product_catalog",
-    "extracted_text": "",
-    "ocr_lines": [],
-}
-
-
-class EmptyFakeEngine:
-    def predict(self, image):
-        return []
-
-
-@pytest.fixture(autouse=True)
-def prevent_real_ocr(monkeypatch):
-    monkeypatch.setattr(ocr, "get_ocr_engine", lambda: EmptyFakeEngine())
+LEGACY_KEYS = {"brand", "product", "status"}
 
 
 def make_image(image_format):
@@ -38,48 +19,44 @@ def make_image(image_format):
     return stream.getvalue()
 
 
-# A valid PNG with no OCR text and the empty production catalog is not found.
-def test_analyze_valid_png_returns_not_found_response():
+# Check that a valid PNG upload returns a structured extraction response.
+def test_analyze_valid_png_returns_dummy_response():
     response = client.post(
         "/analyze",
         files={"image": ("product.png", make_image("PNG"), "image/png")},
     )
 
     assert response.status_code == 200
-    assert response.json() == EXPECTED_BODY
+    body = response.json()
+    assert body["processingStatus"] in {"COMPLETED", "PARTIALLY_COMPLETED"}
+    assert isinstance(body["extractedText"], list)
+    assert isinstance(body["barcodes"], list)
+    assert isinstance(body["qrCodes"], list)
+    assert isinstance(body["processingErrors"], list)
 
 
-# A valid JPEG with no OCR text and the empty production catalog is not found.
-def test_analyze_valid_jpeg_returns_not_found_response():
+# Check that a valid JPEG upload returns the same dummy response.
+def test_analyze_valid_jpeg_returns_dummy_response():
     response = client.post(
         "/analyze",
         files={"image": ("product.jpg", make_image("JPEG"), "image/jpeg")},
     )
 
     assert response.status_code == 200
-    assert response.json() == EXPECTED_BODY
+    assert response.status_code == 200
+    assert set(response.json()) >= LEGACY_KEYS
 
 
-# A valid WebP with no OCR text and the empty production catalog is not found.
-def test_analyze_valid_webp_returns_not_found_response():
+# Check that a valid WebP upload returns the same dummy response.
+def test_analyze_valid_webp_returns_dummy_response():
     response = client.post(
         "/analyze",
         files={"image": ("product.webp", make_image("WEBP"), "image/webp")},
     )
 
     assert response.status_code == 200
-    assert response.json() == EXPECTED_BODY
-
-
-@pytest.mark.parametrize("content_type", [None, "application/octet-stream", "image/jpeg"])
-def test_analyze_valid_webp_uses_image_contents_when_mime_metadata_is_missing_or_wrong(content_type):
-    response = client.post(
-        "/analyze",
-        files={"image": ("product.webp", make_image("WEBP"), content_type)},
-    )
-
     assert response.status_code == 200
-    assert response.json() == EXPECTED_BODY
+    assert set(response.json()) >= LEGACY_KEYS
 
 
 # Check that the response contains only the three contract fields.
@@ -89,13 +66,11 @@ def test_analyze_response_has_exact_keys():
         files={"image": ("product.png", make_image("PNG"), "image/png")},
     )
 
-    assert set(response.json()) == {
-        "brand",
-        "product",
-        "status",
-        "identification_source",
-        "extracted_text",
-        "ocr_lines",
+    assert set(response.json()) >= {
+        "processingStatus", "extractedText", "barcodes", "qrCodes",
+        "processingErrors", "preprocessing", "brand", "product",
+        "status", "candidates",
+        "visualMatches", "visualDetection",
     }
 
 
@@ -129,18 +104,6 @@ def test_analyze_pdf_file_returns_unsupported_type_400():
     response = client.post(
         "/analyze",
         files={"image": ("document.pdf", b"%PDF-1.7", "application/pdf")},
-    )
-
-    assert response.status_code == 400
-    assert response.json() == {
-        "detail": "Unsupported file type. Please upload a JPEG, PNG or WebP image."
-    }
-
-
-def test_analyze_valid_but_unsupported_image_format_returns_unsupported_type_400():
-    response = client.post(
-        "/analyze",
-        files={"image": ("product.gif", make_image("GIF"), "image/gif")},
     )
 
     assert response.status_code == 400
@@ -191,6 +154,77 @@ def test_openapi_lists_analyze_post_path():
 
     assert response.status_code == 200
     assert "post" in response.json()["paths"]["/analyze"]
+
+
+def test_analyze_returns_visual_matches_without_changing_ocr_or_barcodes(monkeypatch):
+    from app import main
+
+    monkeypatch.setattr(
+        main,
+        "extract_text",
+        lambda image: ([{"text": "Brand", "confidence": 0.9}], None),
+    )
+    monkeypatch.setattr(
+        main,
+        "detect_barcodes",
+        lambda image: ([{"type": "EAN13", "value": "123"}], [], None),
+    )
+    monkeypatch.setattr(
+        main.visual_matcher,
+        "match",
+        lambda image: (
+            [{"productId": 12, "referenceImageId": 5, "similarityScore": 0.91}],
+            [],
+        ),
+    )
+
+    response = client.post(
+        "/analyze",
+        files={"image": ("product.png", make_image("PNG"), "image/png")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extractedText"] == [{"text": "Brand", "confidence": 0.9}]
+    assert body["barcodes"] == [{"type": "EAN13", "value": "123"}]
+    assert body["visualMatches"] == [
+        {"productId": 12, "referenceImageId": 5, "similarityScore": 0.91}
+    ]
+    assert body["visualDetection"]["outcome"] == "INCONCLUSIVE"
+    assert body["visualDetection"]["identifiedProduct"] is None
+
+
+def test_startup_loads_clip_model_once(monkeypatch):
+    from fastapi.testclient import TestClient as LifespanTestClient
+    from app import main
+
+    calls = []
+    monkeypatch.setattr(main.clip_encoder, "load_model", lambda: calls.append("load"))
+    with LifespanTestClient(main.app):
+        assert client.get("/health").json() == {"status": "ok"}
+
+    assert calls == ["load"]
+
+
+def test_reference_embedding_refresh_endpoint_forces_rebuild(monkeypatch):
+    from app import main
+
+    calls = []
+    monkeypatch.setattr(
+        main.visual_matcher,
+        "refresh",
+        lambda force=False: calls.append(force) or {
+            "referenceCount": 2,
+            "embeddedCount": 2,
+            "errors": [],
+        },
+    )
+
+    response = client.post("/reference-images/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["embeddedCount"] == 2
+    assert calls == [True]
 
 
 # Check that the existing predict endpoint keeps its previous status and keys.

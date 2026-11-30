@@ -10,6 +10,12 @@ python -m venv venv
 pip install -r requirements.txt
 ```
 
+The first ML-service startup downloads the pretrained `openai/clip-vit-base-patch32`
+model and processor from Hugging Face into the local Transformers cache. PyTorch
+uses CPU by default and automatically selects CUDA when available. Set
+`REFERENCE_BACKEND_URL` if Spring Boot is not reachable at
+`http://127.0.0.1:8080`.
+
 ## Run
 
 ```powershell
@@ -28,99 +34,159 @@ pytest -v
 
 - `GET /` returns `message`.
 - `GET /health` returns `status`.
-- `POST /predict` accepts `product_name` (string), `brand` (string), and `price` (number). It returns `product_name`, `brand`, `price`, and `prediction`.
-- `POST /analyze` accepts one `image` file as `multipart/form-data` (JPEG, PNG, or WebP). It validates and preprocesses the image, extracts OCR text, and matches the OCR lines against the validated product catalog. It returns one of `IDENTIFIED`, `AMBIGUOUS`, or `NOT_FOUND`, plus the OCR text and confidence lines. Unsupported types, empty files, and unreadable images return HTTP 400; a missing image part returns HTTP 422; OCR, catalog, or matcher service failures return HTTP 503. See [API_CONTRACT.md](API_CONTRACT.md) for the exact response.
+- `POST /predict` accepts `product_name`, `brand`, and `price`. It retains its legacy demo behavior.
+- `POST /analyze` accepts one `image` file as `multipart/form-data`.
 
-## Running with OCR
+### POST /analyze
 
-Set `OCR_PRELOAD=1` to load OCR models when the service starts, then start Uvicorn:
+Supported formats: JPEG, PNG, and WebP. Maximum input size: 10 MB. The response includes `visualMatches`, ranked by CLIP cosine similarity against
+genuine reference images served by Spring Boot, and `visualDetection`, a separate
+preliminary evidence report:
 
-```powershell
-$env:OCR_PRELOAD="1"
-.\venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```json
+{
+  "processingStatus": "COMPLETED",
+  "extractedText": [
+    {"text": "MAGGI", "confidence": 0.98},
+    {"text": "2-Minute Noodles", "confidence": 0.95}
+  ],
+  "barcodes": [
+    {"type": "EAN13", "value": "8901234567890"}
+  ],
+  "qrCodes": [],
+  "processingErrors": [],
+  "preprocessing": {
+    "originalDimensions": {"width": 1200, "height": 800},
+    "format": "JPEG",
+    "orientationCorrected": true,
+    "blurScore": 350.4,
+    "preprocessed": true
+  },
+  "brand": "MAGGI",
+  "product": "2-Minute Noodles",
+  "status": "NOT_IDENTIFIED",
+  "candidates": [],
+  "visualMatches": [
+    {"productId": 12, "referenceImageId": 5, "similarityScore": 0.91}
+  ],
+  "visualDetection": {
+    "outcome": "INCONCLUSIVE",
+    "overallConfidence": null,
+    "calibrationStatus": "NOT_CALIBRATED",
+    "identifiedProduct": {
+      "productId": 12,
+      "brand": "MAGGI",
+      "productName": "2-Minute Noodles",
+      "identificationConfidence": 0.9,
+      "identificationEvidence": "OCR_BRAND_AND_PRODUCT"
+    },
+    "clipSimilarityScore": 0.91,
+    "logoComparison": {"status": "NOT_AVAILABLE"},
+    "packagingComparison": {
+      "status": "COMPARABLE",
+      "structuralSimilarity": 0.91,
+      "colorSimilarity": 0.84,
+      "bestReferenceImageId": 5,
+      "referencesCompared": []
+    },
+    "ocrDiscrepancies": {
+      "status": "NO_SIGNIFICANT_DIFFERENCE",
+      "mismatchRatio": 0.0,
+      "missingExpectedTokens": [],
+      "unexpectedObservedTokens": [],
+      "confidentRegions": 3
+    },
+    "barcodeEvidence": {
+      "status": "MATCH",
+      "observedValues": ["8901234567890"],
+      "expectedValue": "8901234567890",
+      "note": "A barcode match is not proof of authenticity."
+    },
+    "imageQuality": {
+      "status": "ACCEPTABLE",
+      "width": 1200,
+      "height": 800,
+      "blurScore": 350.4,
+      "issues": []
+    },
+    "suspiciousObservations": [],
+    "referenceIssues": [],
+    "explanation": "Thresholds require validation before classification."
+  }
+}
 ```
 
-Manually check `/analyze` with a JPEG image:
+OCR engines are loaded lazily and reused. PaddleOCR or EasyOCR is used when installed; without an OCR engine, processing succeeds only as far as barcode/detection and reports `OCR engine unavailable`. Barcode support uses OpenCV and optional pyzbar decoding. OCR or barcode failures are isolated and do not prevent the other stage from running.
 
-```powershell
-curl.exe -F "image=@C:\path\to\photo.jpg;type=image/jpeg" http://127.0.0.1:8000/analyze
-```
+CLIP's image encoder and processor are loaded once during application startup.
+Reference image metadata is polled from Spring on each analysis; new, changed,
+and deleted references update the in-memory embedding cache. Explicitly rebuild
+the cache with `POST /reference-images/refresh`. Spring serves metadata and
+image bytes from its existing reference-image storage APIs; the ML service does
+not connect to PostgreSQL or invent storage paths. Similarity indicates visual
+resemblance only and does not establish product authenticity.
 
+The visual assessment compares the identified product against its own cached
+reference images. ORB feature matches plus RANSAC homography align images before
+structural similarity and HSV color-distribution comparison. OCR tokens are
+compared with reference product text; decoded barcode evidence is reported
+separately. Logo comparison is performed only when a reference is tagged
+`LOGO`. Unalignable images and missing evidence return unavailable fields, not
+invented scores. Normal photographic variation can make the result inconclusive.
 
-`/predict` currently uses hard-coded demo reference data for AirPods Pro and iPhone 15. No trained model exists yet.
+`LIKELY_GENUINE` and `SUSPICIOUS` are disabled unless
+`VISUAL_DETECTION_CALIBRATED=true`; the default outcome is always
+`INCONCLUSIVE`. The calibration switch is an operator assertion, not an
+automatic validation. Before enabling it, use a representative, held-out set of
+known genuine and counterfeit images across products, packaging variants,
+lighting, camera angles, rotation, and image quality. Choose the thresholds
+below from measured false-positive/false-negative tradeoffs, document the
+dataset and results, and re-check them whenever the reference collection or
+pipeline changes. The repository currently contains no labeled validation
+dataset, and no accuracy claim is made.
+`overallConfidence` is an evidence-strength score derived from the displayed
+signals, not a calibrated probability.
+
+Configurable calibration values (all thresholds are provisional unless measured
+on that validation set):
+
+| Environment variable | Default | Purpose |
+| --- | ---: | --- |
+| `VISUAL_DETECTION_CALIBRATED` | `false` | Explicitly enable preliminary classification after calibration |
+| `VISUAL_MIN_IMAGE_DIMENSION` | `160` | Minimum width/height |
+| `VISUAL_MIN_BLUR_SCORE` | `35` | Minimum preprocessing sharpness score |
+| `VISUAL_MIN_REFERENCE_IMAGES` | `2` | Minimum cached references for a product |
+| `VISUAL_MAX_REFERENCES_PER_REGION` | `3` | Maximum reference views compared per evidence region |
+| `VISUAL_MIN_CLIP_SIMILARITY` | `0.72` | Minimum CLIP score for consistency |
+| `VISUAL_MIN_IDENTIFICATION_CONFIDENCE` | `0.7` | Minimum product-identification score |
+| `VISUAL_MIN_OCR_CONFIDENCE` | `0.8` | OCR confidence included in text comparison |
+| `VISUAL_MIN_OCR_REGIONS_FOR_DETECTION` | `3` | Minimum confident OCR regions for text-only concern |
+| `VISUAL_MIN_ALIGNMENT_INLIERS` | `8` | Minimum RANSAC inliers |
+| `VISUAL_MIN_ALIGNMENT_RATIO` | `0.25` | Minimum inlier ratio |
+| `VISUAL_MIN_OVERLAP_RATIO` | `0.2` | Minimum aligned image overlap |
+| `VISUAL_CONSISTENT_SSIM` | `0.78` | Structural consistency threshold |
+| `VISUAL_SUSPICIOUS_SSIM` | `0.45` | Structural discrepancy threshold |
+| `VISUAL_CONSISTENT_COLOR_SIMILARITY` | `0.72` | Color consistency threshold |
+| `VISUAL_SUSPICIOUS_COLOR_SIMILARITY` | `0.4` | Color discrepancy threshold |
+| `VISUAL_MAX_OCR_MISSING_RATIO` | `0.25` | Expected OCR token missing-ratio threshold |
+| `VISUAL_REGION_SSIM_THRESHOLD` | `0.45` | Per-region structural difference threshold |
+
+These are configuration defaults, not asserted validated operating points.
+
+Spring's reference-image operations are:
+
+- `GET /api/ml/reference-images` for the reference inventory.
+- `GET /api/ml/reference-images/{imageId}/content` for stored image bytes.
+- `PUT /api/images/{imageId}/content` to replace an existing reference image.
+
+Newly uploaded, replaced, and deleted references are detected on the next
+analysis request. Use the ML refresh endpoint to rebuild the complete cache
+immediately.
 
 ## Integration with the backend
 
-See [API_CONTRACT.md](API_CONTRACT.md) for the image-upload request and response contract. Start the ML service, then run the live multipart smoke test from this directory:
+See [API_CONTRACT.md](API_CONTRACT.md) for the image-upload, extraction, and visual-match contract. Start the ML service, then run the live multipart smoke test from this directory:
 
 ```powershell
 .\venv\Scripts\python.exe scripts\smoke_test.py
 ```
-
-## Image preprocessing (Day 6)
-
-The `app/preprocessing.py` module decodes image bytes, resizes large images, trims plain uniform borders, and reduces noise. The pipeline order is decode → resize → trim borders → reduce noise; the images remain uint8 BGR for OCR and YOLO, with a separate helper for normalized float output.
-
-Run the demo with an image path and, optionally, an output folder (default: `ml-service/output`):
-
-```powershell
-.\venv\Scripts\python.exe scripts\preprocess_demo.py path\to\product.png [output-folder]
-```
-
-This preprocessing pipeline is used by `/analyze` before OCR.
-
-## Text extraction / OCR (Day 7)
-
-`app/ocr.py` detects text regions in an image, then recognizes the characters in each region. Each returned line includes its text, confidence score, and four-corner box. Confidence is a model estimate, not proof that the text is correct.
-
-PaddleOCR loads lazily on the first OCR call and downloads its models on first use (internet access is needed once). The pinned stack is `numpy==2.3.5`, `opencv-contrib-python==4.10.0.84`, `paddlepaddle==3.2.0`, `paddleocr==3.7.0`, and `paddlex==3.7.2`. Only one OpenCV package may be installed: PaddleX requires `opencv-contrib-python`, so `opencv-python-headless` must not be installed alongside it.
-
-Run the demo from `ml-service` with preprocessing, or pass `--raw` to skip it:
-
-```powershell
-.\venv\Scripts\python.exe scripts\ocr_demo.py path\to\product.jpg
-.\venv\Scripts\python.exe scripts\ocr_demo.py path\to\product.jpg --raw
-```
-
-To run the real OCR integration test in PowerShell:
-
-```powershell
-$env:RUN_OCR_INTEGRATION="1"
-.\venv\Scripts\python.exe -m pytest -v tests\test_ocr.py
-```
-
-### Windows troubleshooting
-
-Importing Paddle creates a folder under the user's home directory (`C:\Users\<you>\.cache\paddle`, taken from `USERPROFILE`). If that location is not writable, create a writable folder and set `USERPROFILE` to it for that terminal only; never run Git in that terminal.
-
-OCR output is passed to the product matcher by `/analyze`; the API preserves the extracted text and per-line OCR confidence.
-
-## Product reference catalog
-
-`data/products.json` is the versioned product reference catalog used by the matcher. It uses a top-level `schema_version` and a `products` array. Each product record requires a unique non-empty `product_id`, canonical `brand` and `product_name`, a string-or-null `category`, and `brand_aliases` and `product_aliases` arrays of non-empty strings. The loader rejects malformed records and conflicting normalized aliases. FastAPI validates and caches the default catalog at startup; restart the service after catalog changes.
-
-The initial entries are based on the three benchmark package images. Visible package text was used to establish exact displayed variants and categories; official manufacturer sources were consulted for corroboration where available. The Maggi benchmark OCR misread “2-Minute” but captured “Masala” and “Instant Noodles with Seasoning”; its `Masala Instant Noodles` alias combines those separate visible package phrases and is not an additional product claim.
-
-| Product ID | Brand | Canonical product name | Category | Verification basis |
-| --- | --- | --- | --- | --- |
-| `maggi-2-minute-masala-noodles` | MAGGI | 2-Minute Masala Noodles | Instant Noodles | Package shows MAGGI, 2-Minute noodles, and Masala; [Nestlé India](https://www.nestle.in/nhw/nutri-treats/recipes/smart-snacking-on-the-go) uses “MAGGI 2-Minute Noodles (Masala)”. |
-| `dove-daily-shine-shampoo` | Dove | Daily Shine Shampoo | Shampoo | Bottle shows Dove, Daily Shine, and Shampoo; [Dove](https://www.dove.com/id/stories/tips-and-how-to/hair-care-tips-advice/kembalikan-kilau-rambut-indahmu-dengan-dove-daily-shine.html) identifies Dove Daily Shine Shampoo. |
-| `amul-pasteurised-butter` | Amul | Pasteurised Butter | Butter | Package shows Amul, Pasteurised, and Butter; [Amul’s official brochure](https://amul.com/files/pdf/HORECA_BROCHURE_21052024.pdf) lists Amul Butter. |
-
-The `Masala Instant Noodles` alias is supported by the package’s separate “Masala” and “Instant Noodles with Seasoning” text, with the exact MAGGI Masala variant corroborated by Nestlé India. Other aliases are limited to useful package wording. No package size, OCR-confused code, barcode, or manufacturer identifier is being treated as a verified product identifier.
-
-`app.text_normalization.normalize_text()` applies deterministic NFKC and case-folding, uses punctuation and special characters as token separators, and collapses whitespace. It preserves letters, digits, model-number components, and unit tokens. It does not perform spelling correction or product matching.
-
-## OCR brand and product matching (Step 3)
-
-`app.product_matcher.identify_product()` compares OCR line records with validated catalog brands, brand aliases, product names, and product aliases. `/analyze` passes it the lines returned by the existing OCR pipeline; no second OCR pipeline or hardcoded brand/product fallback is used.
-
-Matching is deterministic. It uses token-level exact matches and conservative edit similarity for tokens of at least four characters (default similarity threshold 0.82). Product evidence down-weights generic words and requires at least one distinctive product token. Brand and product evidence are combined as `0.40 × brand score + 0.60 × product score`. Valid OCR confidence adjusts lexical scores by at most five percent; missing or invalid confidence is neutral and cannot supply missing product evidence.
-
-Initial configurable thresholds are provisional starting values, not validated accuracy claims: review score 0.70, brand score 0.80, product score 0.72, combined identification score 0.82, and winning margin 0.06. They require evaluation against a verified, representative catalog and labeled images before operational use.
-
-- `IDENTIFIED`: brand, product, and combined scores meet their thresholds, and the leading candidate clears the required margin.
-- `AMBIGUOUS`: at least one candidate reaches the review score, but the identification conditions are not all met. Product is left empty; brand is returned only when plausible candidates share it.
-- `NOT_FOUND`: no candidate reaches review. A uniquely supported brand may still be returned.
-
-These outcomes describe catalog text matching only. OCR confidence and identification do not verify whether a product is genuine or counterfeit. The validated catalog is loaded and cached during FastAPI startup; an empty catalog is valid, while missing or invalid catalog data fails startup. Catalog loading and validation errors are raised, not converted into `NOT_FOUND`.
