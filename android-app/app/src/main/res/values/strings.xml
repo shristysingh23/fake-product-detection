@@ -1,3 +1,8 @@
 <resources>
-    <string name="app_name">FakeProductDetection</string>
+    <string name="app_name">VerifyX</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_history">History</string>
+    <string name="nav_products">Products</string>
+    <string name="nav_profile">Profile</string>
 </resources>
