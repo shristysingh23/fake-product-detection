@@ -19,6 +19,10 @@ public class Product {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
+	@Size(max = 120)
+	@Column(name = "external_id", length = 120, unique = true)
+	private String externalId;
+
 	@NotBlank
 	@Size(max = 120)
 	@Column(name = "brand", nullable = false, length = 120)
@@ -33,6 +37,10 @@ public class Product {
 	@Size(max = 100)
 	@Column(name = "category", nullable = false, length = 100)
 	private String category;
+
+	@Size(max = 100)
+	@Column(name = "subcategory", length = 100)
+	private String subcategory;
 
 	@Size(max = 64)
 	@Column(name = "barcode", length = 64)
@@ -65,6 +73,14 @@ public class Product {
 		return brand;
 	}
 
+	public String getExternalId() {
+		return externalId;
+	}
+
+	public void setExternalId(String externalId) {
+		this.externalId = externalId;
+	}
+
 	public void setBrand(String brand) {
 		this.brand = brand;
 	}
@@ -79,6 +95,14 @@ public class Product {
 
 	public String getCategory() {
 		return category;
+	}
+
+	public String getSubcategory() {
+		return subcategory;
+	}
+
+	public void setSubcategory(String subcategory) {
+		this.subcategory = subcategory;
 	}
 
 	public void setCategory(String category) {

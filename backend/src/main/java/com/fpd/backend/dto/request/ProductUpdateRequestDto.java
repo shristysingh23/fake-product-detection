@@ -24,10 +24,18 @@ public record ProductUpdateRequestDto(
 		@Schema(example = "Updated package text")
 		String expectedText,
 		@Schema(example = "1")
-		Long brandId) {
+		Long brandId,
+		@Size(max = 100)
+		@Schema(example = "Biscuits")
+		String subcategory) {
 
 	public ProductUpdateRequestDto(String brand, String productName, String category,
 			String barcode, String expectedText) {
-		this(brand, productName, category, barcode, expectedText, null);
+		this(brand, productName, category, barcode, expectedText, null, null);
+	}
+
+	public ProductUpdateRequestDto(String brand, String productName, String category,
+			String barcode, String expectedText, Long brandId) {
+		this(brand, productName, category, barcode, expectedText, brandId, null);
 	}
 }

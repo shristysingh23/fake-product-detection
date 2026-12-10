@@ -98,9 +98,11 @@ The legacy `brand`, `product`, and `status` fields remain for compatibility. `st
 `productId`, `referenceImageId`, and a `similarityScore` in `[-1, 1]`.
 Similarity is not an authenticity probability.
 
-Spring Boot exposes the existing local reference image bytes to the ML service:
+Spring Boot exposes only references whose verification status is `VERIFIED` to
+the ML service inventory. Unverified and pending images remain available through
+the ordinary product reference APIs, but are not returned in the ML inventory:
 
-- `GET /api/ml/reference-images` lists reference IDs, product IDs, content types,
+- `GET /api/ml/reference-images` lists verified reference IDs, product IDs, content types,
   file sizes and high-resolution modification timestamps.
 - `GET /api/ml/reference-images/{imageId}/content` returns one stored image.
 - `PUT /api/images/{imageId}/content` replaces a reference image; its next

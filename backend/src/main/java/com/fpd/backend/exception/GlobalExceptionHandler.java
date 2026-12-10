@@ -40,6 +40,12 @@ public class GlobalExceptionHandler {
 		return error(HttpStatus.CONFLICT, exception.getMessage());
 	}
 
+	@ExceptionHandler(ReferenceReviewConflictException.class)
+	public ResponseEntity<ApiErrorResponse> handleReferenceReviewConflict(
+			ReferenceReviewConflictException exception) {
+		return error(HttpStatus.CONFLICT, exception.getMessage());
+	}
+
 	@ExceptionHandler(DataIntegrityViolationException.class)
 	public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException exception) {
 		return error(HttpStatus.CONFLICT,

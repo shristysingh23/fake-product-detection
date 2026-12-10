@@ -55,7 +55,7 @@ class ReferenceVisualControllerTests {
 		when(imageService.findById(5L)).thenReturn(new ReferenceImageResponseDto(
 				5L, 2L, null, "key", ImageType.FRONT, null,
 				"front.png", "image/png", 3L, Instant.EPOCH));
-		when(imageService.readContent(5L)).thenReturn(new byte[] {1, 2, 3});
+		when(imageService.readVerifiedContent(5L)).thenReturn(new byte[] {1, 2, 3});
 
 		mockMvc.perform(get("/api/ml/reference-images/5/content"))
 				.andExpect(status().isOk())

@@ -12,5 +12,16 @@ public record ProductVersionRequestDto(
 		LocalDate releaseDate,
 		@Size(max = 5000) String description,
 		@Size(max = 10000) String packagingDetails,
-		@Schema(example = "true") Boolean active) {
+		@Schema(example = "true") Boolean active,
+		@Size(max = 500) String manufacturerOrMarketer,
+		@Size(max = 100) String netWeight,
+		@Size(max = 500) String fssaiLicenseNumber,
+		@Size(max = 100) String market) {
+
+	public ProductVersionRequestDto(String versionName, String versionCode,
+			LocalDate releaseDate, String description, String packagingDetails,
+			Boolean active) {
+		this(versionName, versionCode, releaseDate, description, packagingDetails,
+				active, null, null, null, null);
+	}
 }

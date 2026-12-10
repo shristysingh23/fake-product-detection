@@ -127,8 +127,9 @@ CLIP's image encoder and processor are loaded once during application startup.
 Reference image metadata is polled from Spring on each analysis; new, changed,
 and deleted references update the in-memory embedding cache. Explicitly rebuild
 the cache with `POST /reference-images/refresh`. Spring serves metadata and
-image bytes from its existing reference-image storage APIs; the ML service does
-not connect to PostgreSQL or invent storage paths. Similarity indicates visual
+image bytes from its existing reference-image storage APIs, exposing only
+references explicitly marked verified through its ML inventory; the ML service
+does not connect to PostgreSQL or invent storage paths. Similarity indicates visual
 resemblance only and does not establish product authenticity.
 
 The visual assessment compares the identified product against its own cached

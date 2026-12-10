@@ -19,6 +19,7 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import com.fpd.backend.dto.response.ReferenceImageResponseDto;
 import com.fpd.backend.dto.response.VisualReferenceImageDto;
 import com.fpd.backend.entity.ProductReferenceImage.ImageType;
+import com.fpd.backend.entity.ProductReferenceImage.VerificationStatus;
 import com.fpd.backend.service.ReferenceImageService;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,8 +39,8 @@ public class ReferenceImageController {
 
 	@PostMapping(value = "/api/versions/{versionId}/images",
 			consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	@Operation(summary = "Upload a genuine product reference image",
-			description = "Accepts JPEG, PNG, or WebP, up to the configured size limit.")
+	@Operation(summary = "Upload a product reference image",
+			description = "Images remain unverified until a trusted review process approves them.")
 	@ApiResponses({
 		@ApiResponse(responseCode = "201", description = "Image stored locally and metadata created"),
 		@ApiResponse(responseCode = "400", description = "Missing, unsupported, empty, or invalid image"),
@@ -51,9 +52,14 @@ public class ReferenceImageController {
 			@RequestParam("image") MultipartFile image,
 			@Parameter(description = "Reference view or region")
 			@RequestParam("imageType") ImageType imageType,
-			@RequestParam(name = "viewType", required = false) String viewType) {
+			@RequestParam(name = "viewType", required = false) String viewType,
+			@RequestParam(name = "provenance", required = false) String provenance,
+			@RequestParam(name = "sourceIdentifier", required = false) String sourceIdentifier,
+			@RequestParam(name = "verificationStatus", required = false)
+			VerificationStatus verificationStatus) {
 		ReferenceImageResponseDto response =
-				imageService.upload(versionId, image, imageType, viewType);
+				imageService.upload(versionId, image, imageType, viewType,
+						provenance, sourceIdentifier, verificationStatus);
 		URI location = ServletUriComponentsBuilder.fromCurrentRequest()
 				.path("/{imageId}").buildAndExpand(response.id()).toUri();
 		return ResponseEntity.created(location).body(response);
@@ -74,7 +80,7 @@ public class ReferenceImageController {
 
 	@PutMapping(value = "/api/images/{imageId}/content",
 			consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-	@Operation(summary = "Replace a genuine product reference image",
+	@Operation(summary = "Replace a product reference image",
 			description = "The ML service detects the changed file timestamp and regenerates its cached embedding.")
 	@ApiResponses({
 		@ApiResponse(responseCode = "200", description = "Reference image replaced"),
@@ -88,21 +94,21 @@ public class ReferenceImageController {
 	}
 
 	@GetMapping("/api/ml/reference-images")
-	@Operation(summary = "List genuine reference images for visual matching",
-			description = "Returns image metadata and version information; image bytes are fetched separately.")
+	@Operation(summary = "List verified reference images for visual matching",
+			description = "Returns only reviewed images; image bytes are fetched separately.")
 	public List<VisualReferenceImageDto> findVisualReferences() {
 		return imageService.findVisualReferences();
 	}
 
 	@GetMapping("/api/ml/reference-images/{imageId}/content")
-	@Operation(summary = "Read a genuine reference image for visual matching")
+	@Operation(summary = "Read a verified reference image for visual matching")
 	@ApiResponses({
 		@ApiResponse(responseCode = "200", description = "Reference image content"),
 		@ApiResponse(responseCode = "404", description = "Reference image or stored content not found")
 	})
 	public ResponseEntity<byte[]> readVisualReference(@PathVariable Long imageId) {
 		ReferenceImageResponseDto metadata = imageService.findById(imageId);
-		byte[] content = imageService.readContent(imageId);
+		byte[] content = imageService.readVerifiedContent(imageId);
 		return ResponseEntity.ok()
 				.contentType(MediaType.parseMediaType(metadata.contentType()))
 				.header(HttpHeaders.CONTENT_LENGTH, Integer.toString(content.length))

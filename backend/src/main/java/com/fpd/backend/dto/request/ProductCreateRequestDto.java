@@ -24,10 +24,21 @@ public record ProductCreateRequestDto(
 		@Schema(example = "Genuine package text")
 		String expectedText,
 		@Schema(example = "1")
-		Long brandId) {
+		Long brandId,
+		@Size(max = 120)
+		@Schema(example = "PARLE_G_REGULAR_001")
+		String externalId,
+		@Size(max = 100)
+		@Schema(example = "Biscuits")
+		String subcategory) {
 
 	public ProductCreateRequestDto(String brand, String productName, String category,
 			String barcode, String expectedText) {
-		this(brand, productName, category, barcode, expectedText, null);
+		this(brand, productName, category, barcode, expectedText, null, null, null);
+	}
+
+	public ProductCreateRequestDto(String brand, String productName, String category,
+			String barcode, String expectedText, Long brandId) {
+		this(brand, productName, category, barcode, expectedText, brandId, null, null);
 	}
 }

@@ -63,6 +63,26 @@ class ProductVersionServiceTests {
 	}
 
 	@Test
+	void createsVersionWithOptionalReferenceMetadata() {
+		Product product = product(2L);
+		when(productRepository.findById(2L)).thenReturn(Optional.of(product));
+		when(versionRepository.existsByProductIdAndVersionCodeIgnoreCase(2L, "dataset-v1"))
+				.thenReturn(false);
+		when(versionRepository.save(any(ProductVersion.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+		ProductVersionRequestDto request = new ProductVersionRequestDto(
+				"Current pack", "dataset-v1", null, "Notes", null, true,
+				"Acme Foods", "1 kg", null, "India");
+
+		var created = service.create(2L, request);
+
+		assertEquals("Acme Foods", created.manufacturerOrMarketer());
+		assertEquals("1 kg", created.netWeight());
+		assertEquals(null, created.fssaiLicenseNumber());
+		assertEquals("India", created.market());
+	}
+
+	@Test
 	void updatesAndDeletesVersion() {
 		ProductVersion version = version(product(2L), "2024", "v1");
 		when(versionRepository.findById(5L)).thenReturn(Optional.of(version));

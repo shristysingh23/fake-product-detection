@@ -110,6 +110,47 @@ class ProductServiceTests {
 	}
 
 	@Test
+	void storesStableExternalIdAndSubcategory() {
+		ProductCreateRequestDto request = new ProductCreateRequestDto(
+				"Parle", "Parle-G", "Packaged Food", "8901719125478", null,
+				null, "PARLE_G_REGULAR_001", "Biscuits");
+		when(productRepository.save(any(Product.class))).thenAnswer(invocation -> {
+			Product saved = invocation.getArgument(0);
+			ReflectionTestUtils.setField(saved, "id", 13L);
+			return saved;
+		});
+
+		ProductResponseDto response = productService.createProduct(request);
+
+		assertEquals("PARLE_G_REGULAR_001", response.externalId());
+		assertEquals("Biscuits", response.subcategory());
+		verify(productRepository).existsByExternalId("PARLE_G_REGULAR_001");
+	}
+
+	@Test
+	void findsProductByStableExternalId() {
+		Product product = product(22L, "Parle", "Parle-G", "Food", null, null);
+		product.setExternalId("PARLE_G_REGULAR_001");
+		when(productRepository.findByExternalId("PARLE_G_REGULAR_001"))
+				.thenReturn(Optional.of(product));
+
+		assertEquals("PARLE_G_REGULAR_001",
+				productService.getProductByExternalId("PARLE_G_REGULAR_001").externalId());
+	}
+
+	@Test
+	void rejectsDuplicateExternalProductId() {
+		when(productRepository.existsByExternalId("PARLE_G_REGULAR_001")).thenReturn(true);
+		ProductCreateRequestDto request = new ProductCreateRequestDto(
+				"Parle", "Parle-G", "Food", null, null, null,
+				"PARLE_G_REGULAR_001", null);
+
+		assertThrows(com.fpd.backend.exception.DuplicateReferenceException.class,
+				() -> productService.createProduct(request));
+		verify(productRepository, never()).save(any(Product.class));
+	}
+
+	@Test
 	void getsProductById() {
 		Product product = product(21L, "Acme", "Original Cereal", "Food", "0012345678905", "Genuine text");
 		when(productRepository.findById(21L)).thenReturn(Optional.of(product));

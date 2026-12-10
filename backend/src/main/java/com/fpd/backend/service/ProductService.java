@@ -12,6 +12,7 @@ import com.fpd.backend.dto.request.ProductCreateRequestDto;
 import com.fpd.backend.dto.request.ProductUpdateRequestDto;
 import com.fpd.backend.dto.response.ProductResponseDto;
 import com.fpd.backend.entity.Product;
+import com.fpd.backend.exception.DuplicateReferenceException;
 import com.fpd.backend.exception.ProductNotFoundException;
 import com.fpd.backend.repository.ProductRepository;
 import com.fpd.backend.entity.Brand;
@@ -32,12 +33,20 @@ public class ProductService {
 	}
 
 	public ProductResponseDto createProduct(ProductCreateRequestDto request) {
+		if (request.externalId() != null && !request.externalId().isBlank()
+				&& productRepository.existsByExternalId(request.externalId().trim())) {
+			throw new DuplicateReferenceException("A product with this external ID already exists.");
+		}
 		Product product = new Product(
 				request.brand(),
 				request.productName(),
 				request.category(),
 				request.barcode(),
 				request.expectedText());
+		product.setExternalId(blankToNull(request.externalId()));
+		if (request.subcategory() != null) {
+			product.setSubcategory(blankToNull(request.subcategory()));
+		}
 		Brand brandReference = resolveBrand(request.brandId());
 		product.setBrandReference(brandReference);
 		if (brandReference != null) {
@@ -45,6 +54,13 @@ public class ProductService {
 		}
 
 		return mapToResponseDto(productRepository.save(product));
+	}
+
+	public ProductResponseDto getProductByExternalId(String externalId) {
+		Product product = productRepository.findByExternalId(externalId)
+				.orElseThrow(() -> new ProductNotFoundException(
+						"Product with external ID " + externalId + " was not found."));
+		return mapToResponseDto(product);
 	}
 
 	public ProductResponseDto getProductById(Long id) {
@@ -91,6 +107,9 @@ public class ProductService {
 		product.setCategory(request.category());
 		product.setBarcode(request.barcode());
 		product.setExpectedText(request.expectedText());
+		if (request.subcategory() != null) {
+			product.setSubcategory(blankToNull(request.subcategory()));
+		}
 		Brand brandReference = resolveBrand(request.brandId());
 		product.setBrandReference(brandReference);
 		if (brandReference != null) {
@@ -115,7 +134,13 @@ public class ProductService {
 				product.getCategory(),
 				product.getBarcode(),
 				product.getExpectedText(),
-				product.getBrandReference() == null ? null : product.getBrandReference().getId());
+				product.getBrandReference() == null ? null : product.getBrandReference().getId(),
+				product.getExternalId(),
+				product.getSubcategory());
+	}
+
+	private String blankToNull(String value) {
+		return value == null || value.isBlank() ? null : value.trim();
 	}
 
 	private Brand resolveBrand(Long brandId) {

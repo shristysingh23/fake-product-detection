@@ -9,13 +9,18 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.fpd.backend.config.ReferenceStorageProperties;
+import com.fpd.backend.dto.request.ReferenceImageReviewDecisionRequestDto;
 import com.fpd.backend.dto.response.ReferenceImageResponseDto;
+import com.fpd.backend.dto.response.ReferenceImageReviewResponseDto;
 import com.fpd.backend.dto.response.VisualReferenceImageDto;
 import com.fpd.backend.entity.ProductReferenceImage;
 import com.fpd.backend.entity.ProductReferenceImage.ImageType;
+import com.fpd.backend.entity.ProductReferenceImage.VerificationStatus;
 import com.fpd.backend.entity.ProductVersion;
+import com.fpd.backend.exception.DuplicateReferenceException;
 import com.fpd.backend.exception.ImageValidationException;
 import com.fpd.backend.exception.ReferenceNotFoundException;
+import com.fpd.backend.exception.ReferenceReviewConflictException;
 import com.fpd.backend.repository.ProductReferenceImageRepository;
 import com.fpd.backend.repository.ProductVersionRepository;
 import com.fpd.backend.storage.ReferenceImageStorage;
@@ -43,8 +48,31 @@ public class ReferenceImageService {
 	@Transactional
 	public ReferenceImageResponseDto upload(Long versionId, MultipartFile file,
 			ImageType imageType, String viewType) {
+		return upload(versionId, file, imageType, viewType, null, null,
+				VerificationStatus.UNVERIFIED);
+	}
+
+	@Transactional
+	public ReferenceImageResponseDto upload(Long versionId, MultipartFile file,
+			ImageType imageType, String viewType, String provenance,
+			String sourceIdentifier, VerificationStatus verificationStatus) {
+		String normalizedProvenance = normalizeMetadata(provenance, 4000, "Provenance");
+		String normalizedSourceIdentifier = normalizeMetadata(sourceIdentifier, 255, "Source identifier");
+		String normalizedViewType = normalizeMetadata(viewType, 100, "View type");
+		VerificationStatus requestedStatus = verificationStatus == null
+				? VerificationStatus.UNVERIFIED : verificationStatus;
+		if (requestedStatus == VerificationStatus.VERIFIED
+				|| requestedStatus == VerificationStatus.REJECTED) {
+			throw new ImageValidationException(
+					"Reference verification decisions require a trusted review workflow.");
+		}
 		ProductVersion version = requireVersion(versionId);
 		validate(file);
+		if (normalizedSourceIdentifier != null
+				&& imageRepository.findBySourceIdentifier(normalizedSourceIdentifier).isPresent()) {
+			throw new DuplicateReferenceException(
+					"A reference image with this source identifier already exists.");
+		}
 		String extension = extensionFor(file.getContentType());
 		String safeName = sanitizeFilename(file.getOriginalFilename());
 		String key = "references/" + versionId + "/" + UUID.randomUUID() + "." + extension;
@@ -59,7 +87,8 @@ public class ReferenceImageService {
 
 		ProductReferenceImage image = imageRepository.save(new ProductReferenceImage(
 				version, stored.storageKey(), stored.imageUrl(), imageType,
-				viewType, safeName, file.getContentType(), file.getSize()));
+				normalizedViewType, safeName, file.getContentType(), file.getSize(),
+				normalizedProvenance, normalizedSourceIdentifier, requestedStatus));
 		return map(image);
 	}
 
@@ -71,6 +100,34 @@ public class ReferenceImageService {
 
 	public ReferenceImageResponseDto findById(Long imageId) {
 		return map(requireImage(imageId));
+	}
+
+	@Transactional(readOnly = true)
+	public List<ReferenceImageReviewResponseDto> findForReview() {
+		return imageRepository.findAllByOrderByIdAsc().stream()
+				.map(this::mapForReview)
+				.toList();
+	}
+
+	@Transactional
+	public ReferenceImageReviewResponseDto review(Long imageId,
+			ReferenceImageReviewDecisionRequestDto.Decision decision, String reviewer) {
+		if (decision == null) {
+			throw new ImageValidationException("A review decision is required.");
+		}
+		ProductReferenceImage image = requireImage(imageId);
+		if (image.getVerificationStatus() != VerificationStatus.UNVERIFIED
+				&& image.getVerificationStatus() != VerificationStatus.PENDING_REVIEW) {
+			throw new ReferenceReviewConflictException(
+					"Only unverified or pending images can be reviewed.");
+		}
+		if (decision == ReferenceImageReviewDecisionRequestDto.Decision.APPROVE) {
+			image.markVerified(reviewer);
+		}
+		else {
+			image.markRejected(reviewer);
+		}
+		return mapForReview(imageRepository.save(image));
 	}
 
 	@Transactional
@@ -90,12 +147,14 @@ public class ReferenceImageService {
 				sanitizeFilename(file.getOriginalFilename()),
 				file.getContentType(),
 				file.getSize());
+		image.markUnverified();
 		return map(imageRepository.save(image));
 	}
 
 	@Transactional(readOnly = true)
 	public List<VisualReferenceImageDto> findVisualReferences() {
-		return imageRepository.findAll().stream()
+		return imageRepository.findByVerificationStatusOrderByIdAsc(
+				VerificationStatus.VERIFIED).stream()
 				.map(image -> {
 					boolean available = storage.exists(image.getStorageKey());
 					long lastModified = available
@@ -119,9 +178,22 @@ public class ReferenceImageService {
 
 	public byte[] readContent(Long imageId) {
 		ProductReferenceImage image = requireImage(imageId);
+		return readStoredContent(image);
+	}
+
+	public byte[] readVerifiedContent(Long imageId) {
+		ProductReferenceImage image = requireImage(imageId);
+		if (image.getVerificationStatus() != VerificationStatus.VERIFIED) {
+			throw new ReferenceNotFoundException(
+					"Verified reference image with id " + imageId + " was not found.");
+		}
+		return readStoredContent(image);
+	}
+
+	private byte[] readStoredContent(ProductReferenceImage image) {
 		if (!storage.exists(image.getStorageKey())) {
 			throw new ReferenceNotFoundException(
-					"Reference image content with id " + imageId + " was not found.");
+					"Reference image content with id " + image.getId() + " was not found.");
 		}
 		return storage.read(image.getStorageKey());
 	}
@@ -179,6 +251,34 @@ public class ReferenceImageService {
 				image.getId(), image.getProductVersion().getId(),
 				image.getImageUrl(), image.getStorageKey(), image.getImageType(),
 				image.getViewType(), image.getOriginalFilename(),
-				image.getContentType(), image.getFileSize(), image.getCreatedAt());
+				image.getContentType(), image.getFileSize(), image.getCreatedAt(),
+				image.getProvenance(), image.getSourceIdentifier(),
+				image.getVerificationStatus(), image.getVerifiedAt(), image.getVerifiedBy(),
+				image.getReviewedAt(), image.getReviewedBy());
+	}
+
+	private ReferenceImageReviewResponseDto mapForReview(ProductReferenceImage image) {
+		ProductVersion version = image.getProductVersion();
+		var product = version.getProduct();
+		return new ReferenceImageReviewResponseDto(
+				image.getId(), product.getId(), product.getExternalId(), product.getBrand(),
+				product.getProductName(), version.getId(), version.getVersionName(),
+				version.getVersionCode(), image.getImageType(), image.getViewType(),
+				image.getVerificationStatus(), image.getProvenance(), image.getCreatedAt(),
+				image.getVerifiedAt(), image.getVerifiedBy(), image.getReviewedAt(),
+				image.getReviewedBy(),
+				"/api/admin/reference-images/" + image.getId() + "/content");
+	}
+
+	private String normalizeMetadata(String value, int maxLength, String label) {
+		if (value == null || value.isBlank()) {
+			return null;
+		}
+		String normalized = value.trim();
+		if (normalized.length() > maxLength) {
+			throw new ImageValidationException(
+					label + " must not exceed " + maxLength + " characters.");
+		}
+		return normalized;
 	}
 }

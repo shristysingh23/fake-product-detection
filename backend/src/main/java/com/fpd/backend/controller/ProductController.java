@@ -40,7 +40,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 @RestController
 @RequestMapping("/api/products")
 @RequiredArgsConstructor
-@Tag(name = "Products", description = "Verified product reference management")
+@Tag(name = "Products", description = "Product reference management")
 public class ProductController {
 
 	private static final int MAX_PAGE_SIZE = 100;
@@ -102,6 +102,14 @@ public class ProductController {
 	@GetMapping("/{id}")
 	public ResponseEntity<ProductResponseDto> getProductById(@PathVariable Long id) {
 		return ResponseEntity.ok(productService.getProductById(id));
+	}
+
+	@GetMapping("/by-external-id/{externalId}")
+	@Operation(summary = "Get a product by its stable external ID")
+	@ApiResponse(responseCode = "404", description = "Product not found")
+	public ResponseEntity<ProductResponseDto> getProductByExternalId(
+			@PathVariable String externalId) {
+		return ResponseEntity.ok(productService.getProductByExternalId(externalId));
 	}
 
 	@PutMapping("/{id}")

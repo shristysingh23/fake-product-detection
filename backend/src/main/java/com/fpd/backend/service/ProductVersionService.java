@@ -41,7 +41,9 @@ public class ProductVersionService {
 		ProductVersion version = versionRepository.save(new ProductVersion(
 				product, request.versionName().trim(), request.versionCode().trim(),
 				request.releaseDate(), request.description(),
-				request.packagingDetails(), request.active() == null || request.active()));
+				request.packagingDetails(), request.manufacturerOrMarketer(),
+				request.netWeight(), request.fssaiLicenseNumber(), request.market(),
+				request.active() == null || request.active()));
 		return map(version);
 	}
 
@@ -66,7 +68,14 @@ public class ProductVersionService {
 		}
 		version.update(request.versionName().trim(), request.versionCode().trim(),
 				request.releaseDate(), request.description(),
-				request.packagingDetails(), request.active() == null || request.active());
+				request.packagingDetails(),
+				request.manufacturerOrMarketer() == null
+						? version.getManufacturerOrMarketer() : request.manufacturerOrMarketer(),
+				request.netWeight() == null ? version.getNetWeight() : request.netWeight(),
+				request.fssaiLicenseNumber() == null
+						? version.getFssaiLicenseNumber() : request.fssaiLicenseNumber(),
+				request.market() == null ? version.getMarket() : request.market(),
+				request.active() == null || request.active());
 		return map(versionRepository.save(version));
 	}
 
@@ -98,6 +107,8 @@ public class ProductVersionService {
 				version.getVersionName(), version.getVersionCode(),
 				version.getReleaseDate(), version.getDescription(),
 				version.getPackagingDetails(), version.isActive(),
-				version.getCreatedAt(), version.getUpdatedAt());
+				version.getCreatedAt(), version.getUpdatedAt(),
+				version.getManufacturerOrMarketer(), version.getNetWeight(),
+				version.getFssaiLicenseNumber(), version.getMarket());
 	}
 }

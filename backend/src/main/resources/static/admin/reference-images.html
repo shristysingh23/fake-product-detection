@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>VerifyX reference image review</title>
+	<style>
+		:root { color-scheme: light; font-family: system-ui, sans-serif; color: #172033; background: #f3f5f8; }
+		body { margin: 0; }
+		main { max-width: 1120px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+		h1, h2, h3 { margin-top: 0; }
+		.notice, .product, .version { background: white; border: 1px solid #dce2eb; border-radius: 10px; }
+		.notice { padding: 1rem; margin: 1rem 0 1.5rem; border-left: 4px solid #4263eb; }
+		.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+		.product { padding: 1.25rem; margin: 1rem 0; }
+		.product > p, .muted { color: #586174; }
+		.version { padding: 1rem; margin-top: 1rem; }
+		.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+		.image-card { border: 1px solid #dce2eb; border-radius: 8px; overflow: hidden; }
+		.image-card img { display: block; width: 100%; height: 230px; object-fit: contain; background: #eef1f5; }
+		.image-info { padding: .8rem; }
+		.card-heading { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+		.badge { border-radius: 999px; padding: .2rem .55rem; background: #edf0f5; font-size: .78rem; white-space: nowrap; }
+		.badge[data-status="PENDING_REVIEW"] { background: #fff0c2; }
+		.badge[data-status="VERIFIED"] { background: #d7f5df; }
+		.badge[data-status="REJECTED"] { background: #ffe0e0; }
+		.actions { display: flex; gap: .5rem; margin-top: .8rem; }
+		button { border: 0; border-radius: 6px; padding: .55rem .8rem; cursor: pointer; font: inherit; }
+		button:disabled { cursor: not-allowed; opacity: .5; }
+		.approve { background: #217a3c; color: white; }
+		.reject { background: #a83333; color: white; }
+		#message { min-height: 1.5rem; }
+		#error { color: #a32626; }
+		@media (max-width: 520px) { main { padding: 1rem .7rem 3rem; } .toolbar { align-items: flex-start; } }
+	</style>
+</head>
+<body>
+<main>
+	<div class="toolbar">
+		<h1>Reference image review</h1>
+		<button id="refresh" type="button">Refresh gallery</button>
+	</div>
+	<p class="notice">Approving a reference image makes it eligible for visual matching. It does not prove that a scanned product is authentic.</p>
+	<p id="message" aria-live="polite">Loading references…</p>
+	<div id="gallery"></div>
+</main>
+<script>
+	"use strict";
+
+	const gallery = document.getElementById("gallery");
+	const message = document.getElementById("message");
+	let csrf;
+
+	function addText(parent, tag, text, className) {
+		const element = document.createElement(tag);
+		element.textContent = text || "";
+		if (className) element.className = className;
+		parent.appendChild(element);
+		return element;
+	}
+
+	function imageCard(reference) {
+		const card = document.createElement("article");
+		card.className = "image-card";
+		const image = document.createElement("img");
+		image.src = reference.contentUrl;
+		image.alt = `${reference.imageType} reference for ${reference.productName}`;
+		image.loading = "lazy";
+		card.appendChild(image);
+
+		const info = document.createElement("div");
+		info.className = "image-info";
+		const heading = document.createElement("div");
+		heading.className = "card-heading";
+		addText(heading, "strong", reference.imageType);
+		const status = addText(heading, "span", reference.verificationStatus, "badge");
+		status.dataset.status = reference.verificationStatus;
+		info.appendChild(heading);
+		addText(info, "p", `View: ${reference.viewType || "Not specified"}`, "muted");
+		addText(info, "p", `Source: ${reference.provenance || "Not recorded"}`, "muted");
+		if (reference.reviewedAt) {
+			addText(info, "p", `Reviewed by ${reference.reviewedBy} at ${new Date(reference.reviewedAt).toLocaleString()}`, "muted");
+		}
+
+		const actions = document.createElement("div");
+		actions.className = "actions";
+		const reviewable = reference.verificationStatus === "UNVERIFIED"
+			|| reference.verificationStatus === "PENDING_REVIEW";
+		const approve = addText(actions, "button", "Approve");
+		approve.type = "button";
+		approve.className = "approve";
+		approve.disabled = !reviewable;
+		approve.addEventListener("click", () => submitDecision(reference, "APPROVE"));
+		const reject = addText(actions, "button", "Reject");
+		reject.type = "button";
+		reject.className = "reject";
+		reject.disabled = !reviewable;
+		reject.addEventListener("click", () => submitDecision(reference, "REJECT"));
+		info.appendChild(actions);
+		card.appendChild(info);
+		return card;
+	}
+
+	function renderGallery(references) {
+		gallery.replaceChildren();
+		const products = new Map();
+		for (const reference of references) {
+			if (!products.has(reference.productId)) {
+				products.set(reference.productId, new Map());
+			}
+			const versions = products.get(reference.productId);
+			if (!versions.has(reference.productVersionId)) {
+				versions.set(reference.productVersionId, []);
+			}
+			versions.get(reference.productVersionId).push(reference);
+		}
+
+		for (const versions of products.values()) {
+			const first = versions.values().next().value[0];
+			const product = document.createElement("section");
+			product.className = "product";
+			addText(product, "h2", `${first.brand} ${first.productName}`);
+			addText(product, "p", `External ID: ${first.externalId || "Not set"}`, "muted");
+			for (const images of versions.values()) {
+				const version = document.createElement("section");
+				version.className = "version";
+				addText(version, "h3", `${images[0].versionName} (${images[0].versionCode})`);
+				const grid = document.createElement("div");
+				grid.className = "grid";
+				for (const reference of images) grid.appendChild(imageCard(reference));
+				version.appendChild(grid);
+				product.appendChild(version);
+			}
+			gallery.appendChild(product);
+		}
+		message.textContent = `${references.length} reference image(s) loaded.`;
+	}
+
+	async function loadGallery() {
+		message.textContent = "Loading references…";
+		message.removeAttribute("id");
+		try {
+			const csrfResponse = await fetch("/api/admin/reference-images/csrf");
+			if (!csrfResponse.ok) throw new Error(`Could not prepare review request (${csrfResponse.status}).`);
+			csrf = await csrfResponse.json();
+			const response = await fetch("/api/admin/reference-images");
+			if (!response.ok) throw new Error(`Could not load references (${response.status}).`);
+			renderGallery(await response.json());
+		}
+		catch (error) {
+			message.id = "error";
+			message.textContent = error.message;
+		}
+	}
+
+	async function submitDecision(reference, decision) {
+		const prompt = decision === "APPROVE"
+			? "Approve this image as a verified reference for visual matching?"
+			: "Reject this image as a reference?";
+		if (!window.confirm(prompt)) return;
+		try {
+			const response = await fetch(`/api/admin/reference-images/${reference.imageId}/review`, {
+				method: "PUT",
+				headers: {
+					"Content-Type": "application/json",
+					[csrf.headerName]: csrf.token
+				},
+				body: JSON.stringify({ decision })
+			});
+			if (!response.ok) throw new Error(`Review decision failed (${response.status}).`);
+			message.id = "";
+			message.textContent = "Decision recorded. Reloading gallery…";
+			await loadGallery();
+		}
+		catch (error) {
+			message.id = "error";
+			message.textContent = error.message;
+		}
+	}
+
+	document.getElementById("refresh").addEventListener("click", loadGallery);
+	loadGallery();
+</script>
+</body>
+</html>

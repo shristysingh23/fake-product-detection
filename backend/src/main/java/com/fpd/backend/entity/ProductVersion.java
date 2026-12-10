@@ -49,6 +49,22 @@ public class ProductVersion {
 	@Column(name = "packaging_details", columnDefinition = "text")
 	private String packagingDetails;
 
+	@Size(max = 500)
+	@Column(name = "manufacturer_or_marketer", length = 500)
+	private String manufacturerOrMarketer;
+
+	@Size(max = 100)
+	@Column(name = "net_weight", length = 100)
+	private String netWeight;
+
+	@Size(max = 500)
+	@Column(name = "fssai_license_number", length = 500)
+	private String fssaiLicenseNumber;
+
+	@Size(max = 100)
+	@Column(name = "market", length = 100)
+	private String market;
+
 	@Column(name = "is_active", nullable = false)
 	private boolean active = true;
 
@@ -63,12 +79,24 @@ public class ProductVersion {
 
 	public ProductVersion(Product product, String versionName, String versionCode,
 			LocalDate releaseDate, String description, String packagingDetails, boolean active) {
+		this(product, versionName, versionCode, releaseDate, description,
+				packagingDetails, null, null, null, null, active);
+	}
+
+	public ProductVersion(Product product, String versionName, String versionCode,
+			LocalDate releaseDate, String description, String packagingDetails,
+			String manufacturerOrMarketer, String netWeight, String fssaiLicenseNumber,
+			String market, boolean active) {
 		this.product = product;
 		this.versionName = versionName;
 		this.versionCode = versionCode;
 		this.releaseDate = releaseDate;
 		this.description = description;
 		this.packagingDetails = packagingDetails;
+		this.manufacturerOrMarketer = manufacturerOrMarketer;
+		this.netWeight = netWeight;
+		this.fssaiLicenseNumber = fssaiLicenseNumber;
+		this.market = market;
 		this.active = active;
 		Instant now = Instant.now();
 		this.createdAt = now;
@@ -77,11 +105,22 @@ public class ProductVersion {
 
 	public void update(String versionName, String versionCode, LocalDate releaseDate,
 			String description, String packagingDetails, boolean active) {
+		update(versionName, versionCode, releaseDate, description, packagingDetails,
+				manufacturerOrMarketer, netWeight, fssaiLicenseNumber, market, active);
+	}
+
+	public void update(String versionName, String versionCode, LocalDate releaseDate,
+			String description, String packagingDetails, String manufacturerOrMarketer,
+			String netWeight, String fssaiLicenseNumber, String market, boolean active) {
 		this.versionName = versionName;
 		this.versionCode = versionCode;
 		this.releaseDate = releaseDate;
 		this.description = description;
 		this.packagingDetails = packagingDetails;
+		this.manufacturerOrMarketer = manufacturerOrMarketer;
+		this.netWeight = netWeight;
+		this.fssaiLicenseNumber = fssaiLicenseNumber;
+		this.market = market;
 		this.active = active;
 		this.updatedAt = Instant.now();
 	}
@@ -93,6 +132,10 @@ public class ProductVersion {
 	public LocalDate getReleaseDate() { return releaseDate; }
 	public String getDescription() { return description; }
 	public String getPackagingDetails() { return packagingDetails; }
+	public String getManufacturerOrMarketer() { return manufacturerOrMarketer; }
+	public String getNetWeight() { return netWeight; }
+	public String getFssaiLicenseNumber() { return fssaiLicenseNumber; }
+	public String getMarket() { return market; }
 	public boolean isActive() { return active; }
 	public Instant getCreatedAt() { return createdAt; }
 	public Instant getUpdatedAt() { return updatedAt; }

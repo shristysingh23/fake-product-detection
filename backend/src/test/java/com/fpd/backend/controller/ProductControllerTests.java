@@ -213,6 +213,18 @@ class ProductControllerTests {
 	}
 
 	@Test
+	void getProductByExternalIdReturnsProduct() throws Exception {
+		when(productService.getProductByExternalId("PARLE_G_REGULAR_001"))
+				.thenReturn(new ProductResponseDto(42L, "Parle", "Parle-G",
+						"Food", null, null, null, "PARLE_G_REGULAR_001", "Biscuits"));
+
+		mockMvc.perform(get("/api/products/by-external-id/PARLE_G_REGULAR_001"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.externalId").value("PARLE_G_REGULAR_001"))
+				.andExpect(jsonPath("$.subcategory").value("Biscuits"));
+	}
+
+	@Test
 	void getMissingProductReturnsExistingApiErrorResponse() throws Exception {
 		when(productService.getProductById(404L))
 				.thenThrow(new ProductNotFoundException("Product with id 404 was not found."));
