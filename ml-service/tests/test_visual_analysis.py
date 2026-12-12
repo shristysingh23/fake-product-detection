@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import cv2
 import pytest
@@ -7,6 +9,8 @@ from app.visual_analysis import (
     VisualDetectionConfig,
     VisualDetectionEngine,
     compare_aligned_images,
+    compare_logo_region,
+    _suspicious_regions,
 )
 from app.visual_matching import CachedReference
 
@@ -183,6 +187,93 @@ def test_missing_references_are_inconclusive_without_fabricated_scores():
     assert result["outcome"] == "INCONCLUSIVE"
     assert result["identifiedProduct"] is None
     assert result["clipSimilarityScore"] is None
+    assert result["packagingComparison"]["structuralSimilarity"] is None
+
+
+def test_logo_localization_returns_region_only_for_reliable_feature_match():
+    rng = np.random.default_rng(42)
+    query = np.full((300, 400, 3), 235, dtype=np.uint8)
+    logo = rng.integers(0, 256, (100, 120, 3), dtype=np.uint8)
+    query[90:190, 130:250] = logo
+
+    result = compare_logo_region(
+        query,
+        Image.fromarray(cv2.cvtColor(logo, cv2.COLOR_BGR2RGB)),
+        VisualDetectionConfig(),
+    )
+
+    assert result["status"] == "COMPARABLE"
+    assert result["method"] == "ORB_HOMOGRAPHY_REGION"
+    assert 0.3 < result["normalizedBox"]["x"] < 0.7
+    assert 0.2 < result["normalizedBox"]["y"] < 0.75
+    assert 0.0 <= result["structuralSimilarity"] <= 1.0
+
+
+def test_difference_region_maps_from_letterbox_to_original_image():
+    config = VisualDetectionConfig()
+    similarity = np.ones((640, 640), dtype=np.float32)
+    valid_mask = np.zeros((640, 640), dtype=np.uint8)
+    valid_mask[160:480, :] = 255
+    similarity[260:340, 100:180] = 0.1
+
+    regions = _suspicious_regions(
+        similarity, valid_mask, config, (3.2, 0, 160, 200, 100)
+    )
+
+    assert regions
+    assert 0.1 < regions[0]["x"] < 0.2
+    assert 0.3 < regions[0]["y"] < 0.4
+    assert 20 < regions[0]["boundingBox"]["width"] < 30
+    assert 20 < regions[0]["boundingBox"]["height"] < 30
+
+
+def test_logo_analysis_is_unavailable_without_logo_reference():
+    references = [make_reference(1, image_type="FRONT")]
+
+    result = analyze(make_engine(), references=references)
+
+    assert result["logoComparison"]["status"] == "NOT_AVAILABLE"
+    assert result["logoComparison"]["structuralSimilarity"] is None
+
+
+def test_packaging_comparison_uses_the_best_matching_product_version():
+    references = [
+        (1, replace(make_reference(1)[1], product_version_id=1, version_code="v1")),
+        (2, replace(make_reference(2, mark=20)[1], product_version_id=1, version_code="v1")),
+        (3, replace(make_reference(3, mark=30)[1], product_version_id=2, version_code="v2")),
+        (4, replace(make_reference(4, mark=40)[1], product_version_id=2, version_code="v2")),
+    ]
+    matches = [
+        {"productId": 12, "referenceImageId": 1, "similarityScore": 0.72},
+        {"productId": 12, "referenceImageId": 2, "similarityScore": 0.71},
+        {"productId": 12, "referenceImageId": 3, "similarityScore": 0.94},
+        {"productId": 12, "referenceImageId": 4, "similarityScore": 0.90},
+    ]
+
+    result = analyze(make_engine(), references=references, matches=matches)
+
+    assert result["identifiedProduct"]["productVersionId"] == 2
+    assert result["packagingComparison"]["referenceVersionId"] == 2
+    assert all(
+        item["referenceVersionId"] == 2
+        for item in result["packagingComparison"]["referencesCompared"]
+    )
+
+
+def test_close_version_scores_skip_arbitrary_packaging_comparison():
+    references = [
+        (1, replace(make_reference(1)[1], product_version_id=1)),
+        (2, replace(make_reference(2, mark=20)[1], product_version_id=2)),
+    ]
+    matches = [
+        {"productId": 12, "referenceImageId": 1, "similarityScore": 0.90},
+        {"productId": 12, "referenceImageId": 2, "similarityScore": 0.89},
+    ]
+
+    result = analyze(make_engine(), references=references, matches=matches)
+
+    assert result["identifiedProduct"]["productVersionId"] is None
+    assert result["packagingComparison"]["status"] == "NOT_AVAILABLE"
     assert result["packagingComparison"]["structuralSimilarity"] is None
 
 

@@ -7,16 +7,22 @@ from typing import Literal
 class TextRegion(BaseModel):
     text: str
     confidence: float | None = None
+    boundingBox: dict | None = None
+    normalizedBox: dict | None = None
+    polygon: list[list[float]] = Field(default_factory=list)
+    category: str | None = None
 
 
 class Barcode(BaseModel):
     type: str
     value: str
+    boundingBox: dict | None = None
+    normalizedBox: dict | None = None
+    polygon: list[list[float]] = Field(default_factory=list)
 
 
-class QRCode(BaseModel):
+class QRCode(Barcode):
     type: str = "QR_CODE"
-    value: str
 
 
 class VisualMatch(BaseModel):
@@ -27,8 +33,15 @@ class VisualMatch(BaseModel):
 
 class IdentifiedProduct(BaseModel):
     productId: int
+    productVersionId: int | None = None
+    versionName: str | None = None
+    versionCode: str | None = None
     brand: str | None = None
     productName: str | None = None
+    expectedText: str | None = None
+    barcode: str | None = None
+    manufacturerOrMarketer: str | None = None
+    netWeight: str | None = None
     identificationConfidence: float | None = Field(default=None, ge=0.0, le=1.0)
     identificationEvidence: str
 
@@ -38,6 +51,15 @@ class ComparisonResult(BaseModel):
     structuralSimilarity: float | None = Field(default=None, ge=-1.0, le=1.0)
     colorSimilarity: float | None = Field(default=None, ge=0.0, le=1.0)
     bestReferenceImageId: int | None = None
+    referenceVersionId: int | None = None
+    referenceImageId: int | None = None
+    method: str | None = None
+    reason: str | None = None
+    boundingBox: dict | None = None
+    normalizedBox: dict | None = None
+    findings: list[str] = Field(default_factory=list)
+    differenceRegions: list[dict] = Field(default_factory=list)
+    metricName: str | None = None
     referencesCompared: list[dict] = Field(default_factory=list)
 
 
@@ -87,6 +109,14 @@ class VisualDetectionResult(BaseModel):
     explanation: str
 
 
+class VisualEvidence(BaseModel):
+    imageDimensions: dict
+    ocr: dict
+    barcode: dict
+    logo: dict
+    packaging: dict
+
+
 class AnalyzeResponse(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
@@ -131,3 +161,4 @@ class AnalyzeResponse(BaseModel):
     candidates: list[dict] = Field(default_factory=list)
     visualMatches: list[VisualMatch] = Field(default_factory=list)
     visualDetection: VisualDetectionResult
+    visualEvidence: VisualEvidence | None = None

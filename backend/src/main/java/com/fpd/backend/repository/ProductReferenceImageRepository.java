@@ -10,6 +10,7 @@ import com.fpd.backend.entity.ProductReferenceImage.VerificationStatus;
 
 public interface ProductReferenceImageRepository extends JpaRepository<ProductReferenceImage, Long> {
 	List<ProductReferenceImage> findByProductVersionIdOrderByIdAsc(Long productVersionId);
+	@EntityGraph(attributePaths = {"productVersion", "productVersion.product"})
 	List<ProductReferenceImage> findByVerificationStatusOrderByIdAsc(
 			VerificationStatus verificationStatus);
 	@EntityGraph(attributePaths = {"productVersion", "productVersion.product"})

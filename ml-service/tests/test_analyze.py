@@ -192,6 +192,146 @@ def test_analyze_returns_visual_matches_without_changing_ocr_or_barcodes(monkeyp
     ]
     assert body["visualDetection"]["outcome"] == "INCONCLUSIVE"
     assert body["visualDetection"]["identifiedProduct"] is None
+    assert body["visualEvidence"]["imageDimensions"] == {"width": 2, "height": 2}
+    assert body["visualEvidence"]["barcode"]["detections"][0]["catalogueMatch"] == "NOT_AVAILABLE"
+
+
+def test_ocr_region_coordinates_scale_to_original_dimensions():
+    from app.main import _format_ocr_regions
+    from app.ocr import OcrResult, TextRegion
+
+    result = _format_ocr_regions(
+        OcrResult([TextRegion(
+            "PARLE-G", 0.97,
+            [[10, 5], [50, 5], [50, 15], [10, 15]],
+        )]),
+        (100, 200, 3),
+        {"width": 400, "height": 200},
+    )
+
+    assert result[0]["boundingBox"] == {
+        "x": 20.0, "y": 10.0, "width": 80.0, "height": 20.0
+    }
+    assert result[0]["normalizedBox"] == {
+        "x": 0.05, "y": 0.05, "width": 0.2, "height": 0.1
+    }
+
+
+def test_missing_ocr_polygon_does_not_create_a_highlight_box():
+    from app.main import _format_ocr_regions
+    from app.ocr import OcrResult, TextRegion
+
+    result = _format_ocr_regions(
+        OcrResult([TextRegion("unlocated text", 0.8)]),
+        (100, 200, 3),
+        {"width": 200, "height": 100},
+    )
+
+    assert "boundingBox" not in result[0]
+    assert "normalizedBox" not in result[0]
+
+
+def test_visual_evidence_keeps_barcode_catalogue_status_separate():
+    from app.main import _build_visual_evidence
+
+    detection = {
+        "identifiedProduct": {"productVersionId": 4},
+        "barcodeEvidence": {
+            "status": "MATCH",
+            "expectedValue": "12345",
+            "note": "A barcode match is not proof of authenticity.",
+        },
+        "logoComparison": {"status": "NOT_AVAILABLE"},
+        "packagingComparison": {"status": "NOT_COMPARABLE"},
+    }
+
+    matched = _build_visual_evidence(
+        {"width": 100, "height": 100}, (100, 100, 3), [], None,
+        [{"type": "EAN13", "value": "12345"}], None, detection,
+    )
+    mismatched = _build_visual_evidence(
+        {"width": 100, "height": 100}, (100, 100, 3), [], None,
+        [{"type": "EAN13", "value": "54321"}], None, detection,
+    )
+
+    assert matched["barcode"]["detections"][0]["catalogueMatch"] == "MATCHED"
+    assert mismatched["barcode"]["detections"][0]["catalogueMatch"] == "MISMATCHED"
+    assert matched["barcode"]["message"] == "A barcode match is not proof of authenticity."
+
+
+def test_brand_word_gets_an_ocr_location_when_no_logo_reference_exists():
+    from app.main import _build_visual_evidence
+
+    evidence = _build_visual_evidence(
+        {"width": 400, "height": 200},
+        (200, 400, 3),
+        [{
+            "text": "Nandini",
+            "confidence": 0.96,
+            "boundingBox": {"x": 40, "y": 30, "width": 90, "height": 24},
+            "normalizedBox": {"x": 0.1, "y": 0.15, "width": 0.225, "height": 0.12},
+            "polygon": [[40, 30], [130, 30], [130, 54], [40, 54]],
+            "category": "BRAND_NAME",
+        }],
+        None,
+        [],
+        None,
+        {
+            "identifiedProduct": {
+                "brand": "Nandini",
+                "productVersionId": 3,
+                "productName": "Pasteurised Toned Milk",
+            },
+            "barcodeEvidence": {"status": "NOT_DETECTED", "expectedValue": "123"},
+            "logoComparison": {
+                "status": "NOT_AVAILABLE",
+                "reason": "No approved logo reference image is available.",
+            },
+            "packagingComparison": {"status": "NOT_COMPARABLE"},
+        },
+    )
+
+    assert evidence["logo"]["status"] == "TEXT_LOCATED_NOT_COMPARED"
+    assert evidence["logo"]["detections"][0]["normalizedBox"]["x"] == 0.1
+    assert evidence["logo"]["detections"][0]["detectedText"] == "Nandini"
+    assert "graphic mark" in evidence["logo"]["reason"]
+    comparisons = {item["field"]: item for item in evidence["ocr"]["fieldComparisons"]}
+    assert comparisons["brand"]["status"] == "MATCHED"
+    assert comparisons["productName"]["status"] == "NOT_OBSERVED"
+
+
+def test_ocr_failure_does_not_discard_barcode_and_visual_results(monkeypatch):
+    from app import main
+
+    def fail_ocr(image):
+        raise RuntimeError("engine error")
+
+    monkeypatch.setattr(main, "extract_text", fail_ocr)
+    monkeypatch.setattr(
+        main,
+        "detect_barcodes",
+        lambda image: ([{"type": "EAN13", "value": "123"}], [], None),
+    )
+    monkeypatch.setattr(
+        main.visual_matcher,
+        "match",
+        lambda image: (
+            [{"productId": 3, "referenceImageId": 8, "similarityScore": 0.8}],
+            [],
+        ),
+    )
+
+    response = client.post(
+        "/analyze",
+        files={"image": ("product.png", make_image("PNG"), "image/png")},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["processingStatus"] == "PARTIALLY_COMPLETED"
+    assert body["visualEvidence"]["ocr"]["status"] == "FAILED"
+    assert body["barcodes"] == [{"type": "EAN13", "value": "123"}]
+    assert len(body["visualMatches"]) == 1
 
 
 def test_startup_loads_clip_model_once(monkeypatch):

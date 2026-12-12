@@ -108,4 +108,27 @@ class ProductIdentificationServiceTests {
 
 		assertEquals(visualDetection, service.identify(extraction).visualDetection());
 	}
+
+	@Test
+	void visualEvidenceAndCoordinatesSurviveProductIdentification() {
+		ProductRepository repository = mock(ProductRepository.class);
+		when(repository.findAll()).thenReturn(List.of());
+		ProductIdentificationService service = new ProductIdentificationService(repository);
+		Map<String, Object> box = Map.of(
+				"x", 0.1, "y", 0.2, "width", 0.3, "height", 0.1);
+		Map<String, Object> visualEvidence = Map.of(
+				"imageDimensions", Map.of("width", 100, "height", 200),
+				"ocr", Map.of("status", "COMPLETED"));
+		AnalyzeResponseDto extraction = new AnalyzeResponseDto(
+				null, null, "NOT_IDENTIFIED", "COMPLETED",
+				List.of(new AnalyzeResponseDto.TextRegionDto(
+						"Brand", 0.9, null, box, List.of(), "BRAND_NAME")),
+				List.of(), List.of(), List.of(), List.of(), null, List.of(),
+				Map.of("outcome", "INCONCLUSIVE"), visualEvidence);
+
+		AnalyzeResponseDto result = service.identify(extraction);
+
+		assertEquals(box, result.extractedText().getFirst().normalizedBox());
+		assertEquals(visualEvidence, result.visualEvidence());
+	}
 }

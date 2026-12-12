@@ -59,7 +59,16 @@ class MlServiceClientTests {
 						org.hamcrest.Matchers.containsString("filename=\"original.png\""),
 						org.hamcrest.Matchers.containsString("Content-Type: image/png"))))
 				.andRespond(withSuccess(
-						"{\"brand\":\"MAGGI\",\"product\":\"2-Minute Noodles\",\"status\":\"ANALYSIS_PENDING\"}",
+						"{\"brand\":\"MAGGI\",\"product\":\"2-Minute Noodles\","
+								+ "\"status\":\"ANALYSIS_PENDING\","
+								+ "\"extractedText\":[{\"text\":\"MAGGI\",\"confidence\":0.98,"
+								+ "\"boundingBox\":{\"x\":12,\"y\":8,\"width\":50,\"height\":20},"
+								+ "\"normalizedBox\":{\"x\":0.1,\"y\":0.1,"
+								+ "\"width\":0.2,\"height\":0.05},"
+								+ "\"polygon\":[[12,8],[62,8],[62,28],[12,28]],"
+								+ "\"category\":\"BRAND_NAME\"}],"
+								+ "\"visualEvidence\":{\"imageDimensions\":{\"width\":640,"
+								+ "\"height\":480},\"ocr\":{\"status\":\"COMPLETED\"}}}",
 						MediaType.APPLICATION_JSON));
 
 		AnalyzeResponseDto response = client.analyze(
@@ -68,6 +77,25 @@ class MlServiceClientTests {
 		assertEquals("MAGGI", response.brand());
 		assertEquals("2-Minute Noodles", response.product());
 		assertEquals("ANALYSIS_PENDING", response.status());
+		assertEquals(50, response.extractedText().getFirst().boundingBox().get("width"));
+		assertEquals(0.2, response.extractedText().getFirst().normalizedBox().get("width"));
+		assertEquals("BRAND_NAME", response.extractedText().getFirst().category());
+		assertEquals("COMPLETED", ((java.util.Map<?, ?>) response.visualEvidence().get("ocr"))
+				.get("status"));
+	}
+
+	@Test
+	void acceptsLegacyResponseWithoutVisualEvidence() {
+		server.expect(requestTo(BASE_URL + "/analyze"))
+				.andRespond(withSuccess(
+						"{\"brand\":\"MAGGI\",\"status\":\"NOT_IDENTIFIED\"}",
+						MediaType.APPLICATION_JSON));
+
+		AnalyzeResponseDto response = client.analyze(
+				new byte[] { 1 }, "image.png", "image/png");
+
+		assertEquals("MAGGI", response.brand());
+		assertEquals(null, response.visualEvidence());
 	}
 
 	@Test

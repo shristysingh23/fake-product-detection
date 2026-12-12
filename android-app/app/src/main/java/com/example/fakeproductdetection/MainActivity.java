@@ -6,9 +6,12 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.media.ExifInterface;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.text.Editable;
@@ -52,6 +55,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -376,14 +380,7 @@ public class MainActivity extends AppCompatActivity {
             return page;
         }
 
-        if (currentScanPath != null && new File(currentScanPath).exists()) {
-            ImageView productPhoto = new ImageView(this);
-            productPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            productPhoto.setImageBitmap(BitmapFactory.decodeFile(currentScanPath));
-            productPhoto.setBackground(background(Color.WHITE, 18, BORDER));
-            productPhoto.setClipToOutline(true);
-            screenContent.addView(productPhoto, withHeight(210, 14));
-        }
+        addEvidenceImage(data.optJSONObject("visualEvidence"));
 
         String brand = valueOr(data.optString("brand"), "Unknown brand");
         String product = valueOr(data.optString("product"), "Not identified");
@@ -449,7 +446,8 @@ public class MainActivity extends AppCompatActivity {
             screenContent.addView(explanationCard, withBottomMargin(12));
         }
 
-        addDetectedText(data.optJSONArray("extractedText"));
+        addVisualEvidenceCards(data.optJSONObject("visualEvidence"),
+                data.optJSONArray("extractedText"));
         addWarnings(data);
         addButton(screenContent, "Scan another product", true,
                 () -> selectTab(R.id.navigation_scan));
@@ -489,6 +487,367 @@ public class MainActivity extends AppCompatActivity {
             }
         }
         screenContent.addView(errorCard, withBottomMargin(12));
+    }
+
+    private void addEvidenceImage(JSONObject evidence) {
+        if (currentScanPath == null || !new File(currentScanPath).exists()) {
+            addEmptyState(screenContent, "Scanned image unavailable",
+                    "The saved image could not be loaded for visual inspection.");
+            return;
+        }
+        Bitmap bitmap = loadOrientedBitmap(currentScanPath);
+        if (bitmap == null) {
+            addEmptyState(screenContent, "Scanned image unavailable",
+                    "The saved image could not be decoded.");
+            return;
+        }
+
+        AnalysisImageView imageView = new AnalysisImageView(this);
+        imageView.setPadding(dp(6), dp(6), dp(6), dp(6));
+        imageView.setBackground(background(Color.WHITE, 18, BORDER));
+        imageView.setBitmap(bitmap);
+        List<AnalysisImageView.EvidenceBox> boxes = evidenceBoxes(evidence);
+        imageView.setEvidence(boxes);
+        screenContent.addView(imageView, withHeight(250, 8));
+
+        TextView selectedEvidence = text(
+                boxes.isEmpty()
+                        ? "No regions could be highlighted from the available evidence."
+                        : "Tap a highlighted region to inspect its evidence.",
+                13, MUTED, false);
+        selectedEvidence.setPadding(dp(4), dp(5), dp(4), dp(8));
+        imageView.setOnEvidenceSelectedListener(item -> selectedEvidence.setText(
+                item.label + (item.details.isEmpty() ? "" : "\n" + item.details)));
+        screenContent.addView(selectedEvidence);
+        addEvidenceToggles(imageView);
+    }
+
+    private Bitmap loadOrientedBitmap(String path) {
+        Bitmap bitmap = BitmapFactory.decodeFile(path);
+        if (bitmap == null) {
+            return null;
+        }
+        try {
+            ExifInterface exif = new ExifInterface(path);
+            int orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            Matrix transform = new Matrix();
+            switch (orientation) {
+                case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                    transform.setScale(-1, 1);
+                    break;
+                case ExifInterface.ORIENTATION_ROTATE_180:
+                    transform.setRotate(180);
+                    break;
+                case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                    transform.setScale(1, -1);
+                    break;
+                case ExifInterface.ORIENTATION_TRANSPOSE:
+                    transform.setRotate(90);
+                    transform.postScale(-1, 1);
+                    break;
+                case ExifInterface.ORIENTATION_ROTATE_90:
+                    transform.setRotate(90);
+                    break;
+                case ExifInterface.ORIENTATION_TRANSVERSE:
+                    transform.setRotate(270);
+                    transform.postScale(-1, 1);
+                    break;
+                case ExifInterface.ORIENTATION_ROTATE_270:
+                    transform.setRotate(270);
+                    break;
+                default:
+                    return bitmap;
+            }
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(),
+                    bitmap.getHeight(), transform, true);
+        } catch (IOException exception) {
+            Log.w(TAG, "Could not read the scan image orientation", exception);
+            return bitmap;
+        }
+    }
+
+    private List<AnalysisImageView.EvidenceBox> evidenceBoxes(JSONObject evidence) {
+        List<AnalysisImageView.EvidenceBox> boxes = new ArrayList<>();
+        if (evidence == null) {
+            return boxes;
+        }
+        JSONObject dimensions = evidence.optJSONObject("imageDimensions");
+        JSONObject ocr = evidence.optJSONObject("ocr");
+        addEvidenceBoxes(boxes, ocr == null ? null : ocr.optJSONArray("regions"),
+                dimensions, AnalysisImageView.OCR, "text");
+        JSONObject barcode = evidence.optJSONObject("barcode");
+        addEvidenceBoxes(boxes, barcode == null ? null : barcode.optJSONArray("detections"),
+                dimensions, AnalysisImageView.BARCODE, "value");
+        JSONObject logo = evidence.optJSONObject("logo");
+        addEvidenceBoxes(boxes, logo == null ? null : logo.optJSONArray("detections"),
+                dimensions, AnalysisImageView.LOGO, "findings");
+        JSONObject packaging = evidence.optJSONObject("packaging");
+        addEvidenceBoxes(boxes,
+                packaging == null ? null : packaging.optJSONArray("differenceRegions"),
+                dimensions, AnalysisImageView.PACKAGING, "description");
+        return boxes;
+    }
+
+    private void addEvidenceBoxes(List<AnalysisImageView.EvidenceBox> boxes,
+            JSONArray regions, JSONObject dimensions, String layer, String labelKey) {
+        if (regions == null) {
+            return;
+        }
+        for (int index = 0; index < regions.length(); index++) {
+            JSONObject region = regions.optJSONObject(index);
+            if (region == null) {
+                continue;
+            }
+            RectF bounds = normalizedBounds(region, dimensions);
+            if (bounds == null) {
+                continue;
+            }
+            String label = region.optString(labelKey, "");
+            if (AnalysisImageView.LOGO.equals(layer)) {
+                label = "Logo";
+            }
+            String details;
+            if (AnalysisImageView.OCR.equals(layer)) {
+                double confidence = region.optDouble("confidence", Double.NaN);
+                details = Double.isNaN(confidence)
+                        ? "OCR text region"
+                        : String.format(Locale.getDefault(), "OCR confidence: %.0f%%",
+                                confidence * 100.0);
+            } else if (AnalysisImageView.BARCODE.equals(layer)) {
+                details = region.optString("type", "Barcode") + " - "
+                        + region.optString("catalogueMatch", "NOT_AVAILABLE");
+            } else if (AnalysisImageView.LOGO.equals(layer)) {
+                if (region.has("detectedText")) {
+                    details = "OCR localized brand text: "
+                            + region.optString("detectedText")
+                            + ". The graphic logo was not compared.";
+                } else {
+                    details = "Reference image "
+                            + region.optString("referenceImageId", "unavailable")
+                            + ", similarity "
+                            + region.optString("structuralSimilarity", "unavailable");
+                }
+            } else {
+                details = region.optString("severity", "Difference")
+                        + " - " + region.optString("referenceImageId", "Reference unavailable");
+            }
+            boxes.add(new AnalysisImageView.EvidenceBox(layer, bounds, label, details));
+        }
+    }
+
+    private RectF normalizedBounds(JSONObject region, JSONObject dimensions) {
+        JSONObject box = region.optJSONObject("normalizedBox");
+        if (box == null && region.has("x") && region.has("y")) {
+            box = region;
+        }
+        float x;
+        float y;
+        float width;
+        float height;
+        if (box != null && box.has("width") && box.has("height")) {
+            x = (float) box.optDouble("x", -1);
+            y = (float) box.optDouble("y", -1);
+            width = (float) box.optDouble("width", -1);
+            height = (float) box.optDouble("height", -1);
+        } else {
+            JSONObject pixels = region.optJSONObject("boundingBox");
+            if (pixels == null || dimensions == null) {
+                return null;
+            }
+            float imageWidth = (float) dimensions.optDouble("width", 0);
+            float imageHeight = (float) dimensions.optDouble("height", 0);
+            if (imageWidth <= 0 || imageHeight <= 0) {
+                return null;
+            }
+            x = (float) pixels.optDouble("x", -1) / imageWidth;
+            y = (float) pixels.optDouble("y", -1) / imageHeight;
+            width = (float) pixels.optDouble("width", -1) / imageWidth;
+            height = (float) pixels.optDouble("height", -1) / imageHeight;
+        }
+        if (x < 0 || y < 0 || width <= 0 || height <= 0
+                || x + width > 1.01f || y + height > 1.01f) {
+            return null;
+        }
+        return new RectF(x, y, Math.min(1f, x + width), Math.min(1f, y + height));
+    }
+
+    private void addEvidenceToggles(AnalysisImageView imageView) {
+        String[] layers = {
+                AnalysisImageView.OCR,
+                AnalysisImageView.BARCODE,
+                AnalysisImageView.LOGO,
+                AnalysisImageView.PACKAGING
+        };
+        String[] titles = {"OCR", "Barcode", "Logo", "Packaging differences"};
+        boolean[] visible = {true, true, true, true};
+        for (int row = 0; row < 2; row++) {
+            LinearLayout toggleRow = new LinearLayout(this);
+            for (int column = 0; column < 2; column++) {
+                int index = row * 2 + column;
+                MaterialButton toggle = button(titles[index] + ": ON", false, () -> { });
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        0, dp(44), 1f);
+                if (column == 1) {
+                    params.setMarginStart(dp(8));
+                }
+                toggleRow.addView(toggle, params);
+                toggle.setOnClickListener(view -> {
+                    visible[index] = !visible[index];
+                    toggle.setText(titles[index] + (visible[index] ? ": ON" : ": OFF"));
+                    imageView.setLayerVisible(layers[index], visible[index]);
+                });
+            }
+            screenContent.addView(toggleRow, withBottomMargin(5));
+        }
+        boolean[] overlaysVisible = {true};
+        MaterialButton originalToggle = button("View original image", false, () -> { });
+        originalToggle.setOnClickListener(view -> {
+            overlaysVisible[0] = !overlaysVisible[0];
+            imageView.setOverlaysVisible(overlaysVisible[0]);
+            originalToggle.setText(overlaysVisible[0]
+                    ? "View original image" : "Show analysis overlays");
+        });
+        screenContent.addView(originalToggle, withHeight(52, 4));
+    }
+
+    private void addVisualEvidenceCards(JSONObject evidence, JSONArray legacyText) {
+        if (evidence == null) {
+            addDetectedText(legacyText);
+            addEmptyState(screenContent, "Visual evidence unavailable",
+                    "This scan response did not include visual analysis details.");
+            return;
+        }
+        JSONObject ocr = evidence.optJSONObject("ocr");
+        LinearLayout ocrCard = card();
+        addEyebrow(ocrCard, "OCR ANALYSIS");
+        JSONArray regions = ocr == null ? null : ocr.optJSONArray("regions");
+        addText(ocrCard, "Status: " + evidenceStatus(ocr), 13, MUTED, false);
+        addText(ocrCard, "Detected text regions: "
+                + (regions == null ? 0 : regions.length()), 13, NAVY, false);
+        if (regions != null) {
+            for (int index = 0; index < regions.length(); index++) {
+                JSONObject region = regions.optJSONObject(index);
+                if (region != null) {
+                    double confidence = region.optDouble("confidence", Double.NaN);
+                    String suffix = Double.isNaN(confidence) ? ""
+                            : String.format(Locale.getDefault(), " (%.0f%%)",
+                                    confidence * 100.0);
+                    addText(ocrCard, region.optString("text", "") + suffix,
+                            13, NAVY, false);
+                }
+            }
+        } else {
+            addDetectedText(legacyText);
+        }
+        JSONArray fields = ocr == null ? null : ocr.optJSONArray("fieldComparisons");
+        if (fields != null) {
+            for (int index = 0; index < fields.length(); index++) {
+                JSONObject item = fields.optJSONObject(index);
+                if (item != null) {
+                    addText(ocrCard, item.optString("field", "Reference field")
+                        + ": " + item.optString("status", "NOT_AVAILABLE")
+                        + " (expected " + item.optString("expected", "unavailable")
+                        + "; observed " + item.optString("observed", "unavailable") + ")",
+                            12, MUTED, false);
+                }
+            }
+        }
+        screenContent.addView(ocrCard, withBottomMargin(12));
+
+        JSONObject barcode = evidence.optJSONObject("barcode");
+        LinearLayout barcodeCard = card();
+        addEyebrow(barcodeCard, "BARCODE ANALYSIS");
+        addText(barcodeCard, "Status: " + evidenceStatus(barcode), 13, MUTED, false);
+        JSONArray barcodeItems = barcode == null ? null : barcode.optJSONArray("detections");
+        if (barcodeItems != null) {
+            for (int index = 0; index < barcodeItems.length(); index++) {
+                JSONObject item = barcodeItems.optJSONObject(index);
+                if (item != null) {
+                    addText(barcodeCard, item.optString("value", "Value unavailable")
+                            + " - " + item.optString("type", "Format unavailable"),
+                            14, NAVY, true);
+                    addText(barcodeCard, "Catalogue comparison: "
+                            + item.optString("catalogueMatch", "NOT_AVAILABLE"),
+                            12, MUTED, false);
+                }
+            }
+        }
+        if (barcodeItems == null || barcodeItems.length() == 0) {
+            addText(barcodeCard, evidence.optJSONObject("barcode") == null
+                    ? "Barcode analysis unavailable."
+                    : barcode.optString("message", "No barcode was detected."),
+                    13, MUTED, false);
+        }
+        screenContent.addView(barcodeCard, withBottomMargin(12));
+
+        JSONObject logo = evidence.optJSONObject("logo");
+        LinearLayout logoCard = card();
+        addEyebrow(logoCard, "LOGO ANALYSIS");
+        addText(logoCard, "Status: " + evidenceStatus(logo), 13, MUTED, false);
+        JSONArray logoItems = logo == null ? null : logo.optJSONArray("detections");
+        if (logoItems != null && logoItems.length() > 0) {
+            JSONObject item = logoItems.optJSONObject(0);
+            if (item != null) {
+                if (item.has("detectedText")) {
+                    addText(logoCard, "Located brand text: "
+                            + item.optString("detectedText"), 13, NAVY, false);
+                    addText(logoCard, "Graphic logo comparison was not performed.",
+                            12, MUTED, false);
+                } else {
+                    addText(logoCard, "Reference image: "
+                            + item.optString("referenceImageId", "unavailable"),
+                            13, NAVY, false);
+                    addText(logoCard, "Similarity (SSIM): "
+                            + item.optString("structuralSimilarity", "not computed"),
+                            13, NAVY, false);
+                }
+                JSONArray findings = item.optJSONArray("findings");
+                if (findings != null) {
+                    for (int index = 0; index < findings.length(); index++) {
+                        addText(logoCard, findings.optString(index), 12, MUTED, false);
+                    }
+                }
+            }
+        } else {
+            addText(logoCard, logo == null ? "Logo analysis unavailable."
+                    : logo.optString("reason", "No reliable logo region was found."),
+                    13, MUTED, false);
+        }
+        screenContent.addView(logoCard, withBottomMargin(12));
+
+        JSONObject packaging = evidence.optJSONObject("packaging");
+        LinearLayout packagingCard = card();
+        addEyebrow(packagingCard, "PACKAGING ANALYSIS");
+        addText(packagingCard, "Status: " + evidenceStatus(packaging), 13, MUTED, false);
+        if (packaging != null) {
+            addText(packagingCard, "Reference version: "
+                    + packaging.optString("referenceVersionId", "unavailable"),
+                    13, NAVY, false);
+            addText(packagingCard, packaging.optString("metricName", "Similarity")
+                    + ": " + packaging.optString("similarity", "not computed"),
+                    13, NAVY, false);
+            JSONArray differences = packaging.optJSONArray("differenceRegions");
+            if (differences != null) {
+                for (int index = 0; index < differences.length(); index++) {
+                    JSONObject difference = differences.optJSONObject(index);
+                    if (difference != null) {
+                        addText(packagingCard, difference.optString("description",
+                                "Structural difference detected"),
+                                12, MUTED, false);
+                    }
+                }
+            }
+            if (packaging.optString("reason", "").length() > 0) {
+                addText(packagingCard, packaging.optString("reason"), 12, MUTED, false);
+            }
+        }
+        screenContent.addView(packagingCard, withBottomMargin(12));
+    }
+
+    private String evidenceStatus(JSONObject evidence) {
+        return evidence == null ? "UNAVAILABLE"
+                : evidence.optString("status", "UNAVAILABLE").replace('_', ' ');
     }
 
     private View renderHistory() {

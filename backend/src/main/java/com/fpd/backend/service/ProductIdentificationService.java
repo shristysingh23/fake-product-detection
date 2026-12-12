@@ -67,7 +67,8 @@ public class ProductIdentificationService {
 				candidates,
 				extraction.preprocessing(),
 				extraction.visualMatches() == null ? List.of() : extraction.visualMatches(),
-				extraction.visualDetection());
+				extraction.visualDetection(),
+				extraction.visualEvidence());
 	}
 
 	private double scoreProduct(Product product, AnalyzeResponseDto extraction) {

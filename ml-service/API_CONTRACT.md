@@ -98,11 +98,61 @@ The legacy `brand`, `product`, and `status` fields remain for compatibility. `st
 `productId`, `referenceImageId`, and a `similarityScore` in `[-1, 1]`.
 Similarity is not an authenticity probability.
 
+The response also includes `visualEvidence`, while retaining all legacy fields:
+
+```json
+{
+  "visualEvidence": {
+    "imageDimensions": {"width": 800, "height": 600},
+    "ocr": {
+      "status": "COMPLETED",
+      "regions": [{
+        "text": "MAGGI",
+        "confidence": 0.98,
+        "boundingBox": {"x": 80, "y": 45, "width": 180, "height": 42},
+        "normalizedBox": {"x": 0.1, "y": 0.075, "width": 0.225, "height": 0.07},
+        "polygon": [[80, 45], [260, 45], [260, 87], [80, 87]],
+        "category": null
+      }],
+      "fieldComparisons": []
+    },
+    "barcode": {
+      "status": "NOT_DETECTED",
+      "detections": [],
+      "catalogueMatch": "NOT_AVAILABLE"
+    },
+    "logo": {
+      "status": "NOT_AVAILABLE",
+      "detections": [],
+      "reason": "No approved logo reference image is available."
+    },
+    "packaging": {
+      "status": "NOT_COMPARABLE",
+      "referenceVersionId": null,
+      "similarity": null,
+      "metricName": "SSIM",
+      "differenceRegions": []
+    }
+  }
+}
+```
+
+Coordinates in `boundingBox` and `polygon` refer to the EXIF-corrected uploaded
+image in pixels; `normalizedBox` is relative to `imageDimensions`. OCR boxes are
+omitted when an engine supplies no polygon. Packaging differences are returned
+only after successful alignment, and their normalized boxes map back to the
+uploaded image. Logo localization uses ORB feature alignment against an approved
+`LOGO` reference and reports `NOT_COMPARABLE` when the feature match is not
+reliable. Barcode decoder confidence is not reported because the current
+decoder does not provide a supported confidence value. OCR, barcode, and
+comparison statuses are evidence availability/results, not authenticity labels.
+
 Spring Boot exposes only references whose verification status is `VERIFIED` to
 the ML service inventory. Unverified and pending images remain available through
 the ordinary product reference APIs, but are not returned in the ML inventory:
 
-- `GET /api/ml/reference-images` lists verified reference IDs, product IDs, content types,
+- `GET /api/ml/reference-images` lists verified reference IDs, product IDs,
+  product-version IDs/codes/names, version packaging metadata, content types,
   file sizes and high-resolution modification timestamps.
 - `GET /api/ml/reference-images/{imageId}/content` returns one stored image.
 - `PUT /api/images/{imageId}/content` replaces a reference image; its next

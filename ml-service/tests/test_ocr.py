@@ -46,6 +46,28 @@ def test_parse_extracts_text_confidence_and_box():
     assert result.lines[1].box == BOX_B
 
 
+def test_easyocr_output_preserves_polygon_and_confidence():
+    class EasyReader:
+        def readtext(self, image, detail):
+            assert detail == 1
+            return [(BOX_A, "PARLE-G", 0.97)]
+
+    result = extract_text(blank_image(), engine=EasyReader())
+
+    assert result.lines[0].text == "PARLE-G"
+    assert result.lines[0].confidence == pytest.approx(0.97)
+    assert result.lines[0].box == BOX_A
+
+
+def test_paddle_rec_polygons_normalize_to_same_region_shape():
+    result = parse_paddle_output(
+        make_raw(["PARLE-G"], [0.97], [BOX_A])
+    )
+
+    assert result.lines[0].box == BOX_A
+    assert result.lines[0].confidence == pytest.approx(0.97)
+
+
 def test_parse_handles_nested_res_layout():
     raw = [{"res": {"rec_texts": ["MAGGI"], "rec_scores": [0.9], "rec_polys": [np.array(BOX_A)]}}]
     result = parse_paddle_output(raw)

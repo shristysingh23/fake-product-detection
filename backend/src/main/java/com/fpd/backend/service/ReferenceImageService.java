@@ -171,7 +171,12 @@ public class ReferenceImageService {
 							image.getContentType(),
 							image.getFileSize(),
 							lastModified,
-							available);
+							available,
+							image.getProductVersion().getId(),
+							image.getProductVersion().getVersionName(),
+							image.getProductVersion().getVersionCode(),
+							image.getProductVersion().getManufacturerOrMarketer(),
+							image.getProductVersion().getNetWeight());
 				})
 				.toList();
 	}

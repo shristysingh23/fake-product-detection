@@ -11,8 +11,10 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
+import cv2
+
 from app.ocr import DEFAULT_MIN_CONFIDENCE, OcrEngine, OcrResult, extract_text
-from app.preprocessing import decode_image, preprocess_image
+from app.preprocessing import decode_upload, preprocess_image
 
 # Phone photos are often 4000 px wide. Shrinking to 1600 px keeps small print
 # readable while making OCR much faster. Revisit when we have a labelled test set.
@@ -35,8 +37,16 @@ def run_ocr_on_bytes(
     Raises ValueError if the bytes cannot be decoded as an image.
     """
     if preprocess:
-        image = preprocess_image(data, max_side=max_side).image
+        image, _ = preprocess_image(data)
+        height, width = image.shape[:2]
+        scale = min(1.0, max_side / max(height, width))
+        if scale < 1.0:
+            image = cv2.resize(
+                image,
+                (max(1, round(width * scale)), max(1, round(height * scale))),
+                interpolation=cv2.INTER_AREA,
+            )
     else:
-        image = decode_image(data)
+        image, _ = decode_upload(data)
     with _ocr_lock:
         return extract_text(image, engine=engine, min_confidence=min_confidence)

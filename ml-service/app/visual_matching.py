@@ -29,6 +29,11 @@ class CachedReference:
     expected_text: str | None
     barcode: str | None
     image_type: str
+    product_version_id: int | None = None
+    version_name: str | None = None
+    version_code: str | None = None
+    manufacturer: str | None = None
+    net_weight: str | None = None
 
 
 class BackendReferenceClient:
@@ -99,6 +104,11 @@ class VisualMatcher:
                 expected_text = item.get("expectedText")
                 barcode = item.get("barcode")
                 image_type = str(item.get("imageType", "UNKNOWN")).upper()
+                product_version_id = item.get("productVersionId")
+                version_name = item.get("versionName")
+                version_code = item.get("versionCode")
+                manufacturer = item.get("manufacturerOrMarketer")
+                net_weight = item.get("netWeight")
                 cached = self._cache.get(reference_id)
                 if not force and cached is not None and cached.fingerprint == fingerprint:
                     if (
@@ -108,6 +118,11 @@ class VisualMatcher:
                         cached.expected_text,
                         cached.barcode,
                         cached.image_type,
+                        cached.product_version_id,
+                        cached.version_name,
+                        cached.version_code,
+                        cached.manufacturer,
+                        cached.net_weight,
                     ) != (
                         product_id,
                         brand,
@@ -115,6 +130,11 @@ class VisualMatcher:
                         expected_text,
                         barcode,
                         image_type,
+                        product_version_id,
+                        version_name,
+                        version_code,
+                        manufacturer,
+                        net_weight,
                     ):
                         self._cache[reference_id] = replace(
                             cached,
@@ -124,6 +144,11 @@ class VisualMatcher:
                             expected_text=expected_text,
                             barcode=barcode,
                             image_type=image_type,
+                            product_version_id=product_version_id,
+                            version_name=version_name,
+                            version_code=version_code,
+                            manufacturer=manufacturer,
+                            net_weight=net_weight,
                         )
                     continue
 
@@ -144,6 +169,11 @@ class VisualMatcher:
                         expected_text,
                         barcode,
                         image_type,
+                        product_version_id,
+                        version_name,
+                        version_code,
+                        manufacturer,
+                        net_weight,
                     )
                 except (
                     httpx.HTTPError,
